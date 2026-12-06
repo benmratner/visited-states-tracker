@@ -45,6 +45,7 @@ const US_CITIES = [
   { id: 'jackson-ms', name: 'Jackson', state: 'MS', x: 589.9, y: 424.6, capital: true },
   { id: 'jacksonville-fl', name: 'Jacksonville', state: 'FL', x: 751.4, y: 449.8 },
   { id: 'jefferson-city-mo', name: 'Jefferson City', state: 'MO', x: 548.5, y: 288, capital: true },
+  { id: 'jersey-city-nj', name: 'Jersey City', state: 'NJ', x: 836, y: 198.6 },
   { id: 'juneau-ak', name: 'Juneau', state: 'AK', x: 189.9, y: 555.9, capital: true },
   { id: 'kansas-city-mo', name: 'Kansas City', state: 'MO', x: 508, y: 277.5 },
   { id: 'lansing-mi', name: 'Lansing', state: 'MI', x: 665.9, y: 185.7, capital: true },
