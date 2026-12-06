@@ -1,752 +1,979 @@
-const API_URL = '/api';
+// Travel Map v2
+// Same API and data as v1: statuses are ben | matt | both | together, per region.
+// US cities are stored like any other region, under 'us-cities'.
+
+const API = '/api';
 
 const STATE_NAMES = {
-  'AL': 'Alabama', 'AK': 'Alaska', 'AZ': 'Arizona', 'AR': 'Arkansas', 'CA': 'California',
-  'CO': 'Colorado', 'CT': 'Connecticut', 'DE': 'Delaware', 'FL': 'Florida', 'GA': 'Georgia',
-  'HI': 'Hawaii', 'ID': 'Idaho', 'IL': 'Illinois', 'IN': 'Indiana', 'IA': 'Iowa',
-  'KS': 'Kansas', 'KY': 'Kentucky', 'LA': 'Louisiana', 'ME': 'Maine', 'MD': 'Maryland',
-  'MA': 'Massachusetts', 'MI': 'Michigan', 'MN': 'Minnesota', 'MS': 'Mississippi', 'MO': 'Missouri',
-  'MT': 'Montana', 'NE': 'Nebraska', 'NV': 'Nevada', 'NH': 'New Hampshire', 'NJ': 'New Jersey',
-  'NM': 'New Mexico', 'NY': 'New York', 'NC': 'North Carolina', 'ND': 'North Dakota', 'OH': 'Ohio',
-  'OK': 'Oklahoma', 'OR': 'Oregon', 'PA': 'Pennsylvania', 'RI': 'Rhode Island', 'SC': 'South Carolina',
-  'SD': 'South Dakota', 'TN': 'Tennessee', 'TX': 'Texas', 'UT': 'Utah', 'VT': 'Vermont',
-  'VA': 'Virginia', 'WA': 'Washington', 'WV': 'West Virginia', 'WI': 'Wisconsin', 'WY': 'Wyoming'
+  AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California',
+  CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia',
+  HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa',
+  KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland',
+  MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri',
+  MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey',
+  NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio',
+  OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina',
+  SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont',
+  VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming'
 };
 
-// Region configuration
 const REGIONS = {
   us: {
-    paths: STATE_PATHS,
-    names: STATE_NAMES,
-    viewBox: "0 0 959 593",
-    total: 50
+    label: 'United States',
+    noun: 'state', nouns: 'states',
+    paths: STATE_PATHS, names: STATE_NAMES,
+    viewBox: '0 0 959 593',
+    cities: US_CITIES
   },
   europe: {
-    paths: EUROPE_PATHS,
-    names: EUROPE_NAMES,
-    viewBox: "135 103 875 560",
-    total: 44
+    label: 'Europe',
+    noun: 'country', nouns: 'countries',
+    paths: EUROPE_PATHS, names: EUROPE_NAMES,
+    viewBox: '135 103 875 560',
+    cities: null
   }
 };
 
-let currentRegion = 'us';
-let stateData = {};
-let europeData = {};
-let currentState = null;
+const CITY_REGION = 'us-cities';
+const CITY_BY_ID = Object.fromEntries(US_CITIES.map((c) => [c.id, c]));
 
-// Helper function to get current region's data
-function getCurrentData() {
-  return currentRegion === 'us' ? stateData : europeData;
+const STATUSES = ['none', 'ben', 'matt', 'both', 'together'];
+
+const DEFAULT_COLORS = { ben: '#FFB627', matt: '#FF6B8B', both: '#2EC4B6', together: '#5B5FEF' };
+// v1's defaults. If the saved colors are exactly these, nobody picked them on
+// purpose, so show the new palette instead.
+const V1_DEFAULT_COLORS = { ben: '#ffd700', matt: '#ff69b4', both: '#90ee90', together: '#87ceeb' };
+const DEFAULT_NAMES = { user1: 'Person 1', user2: 'Person 2' };
+
+// Each stat card: which statuses count toward it, and the tag shown in its list.
+const CATEGORIES = {
+  user1: { color: 'ben', includes: { ben: 'Solo', both: 'Separately', together: 'Together' } },
+  user2: { color: 'matt', includes: { matt: 'Solo', both: 'Separately', together: 'Together' } },
+  both: { color: 'both', includes: { both: 'Separately', together: 'Together' } },
+  together: { color: 'together', includes: { together: null } }
+};
+const TAG_COLOR = { Solo: null, Separately: 'both', Together: 'together' };
+
+// What a state becomes when one of its cities is marked: everyone who's been
+// anywhere in the state. Together beats everything; Ben + Matt separately is
+// "both"; a city never lowers its state.
+function mergeStatus(stateStatus, cityStatus) {
+  if (cityStatus === 'none') return stateStatus;
+  if (stateStatus === 'none') return cityStatus;
+  if (stateStatus === 'together' || cityStatus === 'together') return 'together';
+  if (stateStatus === cityStatus) return stateStatus;
+  return 'both'; // ben + matt, or either one + both
 }
 
-// Helper function to get current region's names
-function getCurrentNames() {
-  return REGIONS[currentRegion].names;
-}
-
-const dropdown = document.getElementById('dropdown');
-const dropdownHeader = document.getElementById('dropdownHeader');
-const tooltip = document.getElementById('tooltip');
-const mapSvg = document.getElementById('map');
-const statusMessage = document.getElementById('statusMessage');
-const loadingSpinner = document.getElementById('loadingSpinner');
-const mainContent = document.getElementById('mainContent');
-const pageTitle = document.getElementById('pageTitle');
-const appTitle = document.getElementById('appTitle');
-const settingsBtn = document.getElementById('settingsBtn');
-const settingsMenu = document.getElementById('settingsMenu');
-const resetDataBtn = document.getElementById('resetDataBtn');
-const modalOverlay = document.getElementById('modalOverlay');
-const cancelBtn = document.getElementById('cancelBtn');
-const confirmResetBtn = document.getElementById('confirmResetBtn');
-const customizeNamesBtn = document.getElementById('customizeNamesBtn');
-const namesModalOverlay = document.getElementById('namesModalOverlay');
-const cancelNamesBtn = document.getElementById('cancelNamesBtn');
-const saveNamesBtn = document.getElementById('saveNamesBtn');
-const nameUser1 = document.getElementById('nameUser1');
-const nameUser2 = document.getElementById('nameUser2');
-const statesListModalOverlay = document.getElementById('statesListModalOverlay');
-const statesListTitle = document.getElementById('statesListTitle');
-const statesList = document.getElementById('statesList');
-const closeStatesListBtn = document.getElementById('closeStatesListBtn');
-const sortControls = document.getElementById('sortControls');
-
-// Track current modal state for re-rendering
-let currentModalCategory = null;
-let currentVisitedStates = [];
-const customizeColorsBtn = document.getElementById('customizeColorsBtn');
-const colorModalOverlay = document.getElementById('colorModalOverlay');
-const cancelColorBtn = document.getElementById('cancelColorBtn');
-const saveColorsBtn = document.getElementById('saveColorsBtn');
-const resetToDefaultBtn = document.getElementById('resetToDefaultBtn');
-const colorBen = document.getElementById('colorBen');
-const colorMatt = document.getElementById('colorMatt');
-const colorBoth = document.getElementById('colorBoth');
-const colorTogether = document.getElementById('colorTogether');
-
-// Default colors
-const DEFAULT_COLORS = {
-  ben: '#ffd700',
-  matt: '#ff69b4',
-  both: '#90ee90',
-  together: '#87ceeb'
+const state = {
+  region: 'us',
+  visits: { us: {}, europe: {}, [CITY_REGION]: {} },
+  names: { ...DEFAULT_NAMES },
+  colors: { ...DEFAULT_COLORS },
+  showCities: localStorage.getItem('showCities') !== 'off',
+  pickerFor: null,          // { layer: 'places' | 'cities', id, x, y }
+  drawerCategory: null,
+  drawerLayer: 'places',
+  sort: 'name'
 };
 
-// Default names
-const DEFAULT_NAMES = {
-  user1: 'User 1',
-  user2: 'User 2'
+const $ = (id) => document.getElementById(id);
+const el = {
+  map: $('map'), paths: $('mapPaths'), outline: $('hoverOutline'), cities: $('cityLayer'), mapCard: $('mapCard'),
+  stats: $('stats'), picker: $('picker'), pickerTitle: $('pickerTitle'), pickerSub: $('pickerSub'),
+  pickerOptions: $('pickerOptions'), cascadeHint: $('cascadeHint'),
+  tooltip: $('tooltip'), toast: $('toast'), confetti: $('confetti'),
+  search: $('searchInput'), results: $('searchResults'),
+  drawer: $('drawer'), drawerScrim: $('drawerScrim'), drawerTitle: $('drawerTitle'), drawerKicker: $('drawerKicker'),
+  placeList: $('placeList'), sortChips: $('sortChips'), layerTabs: $('layerTabs'),
+  settings: $('settings'), settingsScrim: $('settingsScrim'),
+  regionToggle: $('regionToggle'), layerSwitch: $('layerSwitch')
 };
 
-// Custom colors (loaded from database)
-let customColors = { ...DEFAULT_COLORS };
+// ---------- helpers ----------
 
-// Custom names (loaded from database)
-let customNames = { ...DEFAULT_NAMES };
+const region = () => REGIONS[state.region];
+const visits = () => state.visits[state.region];
+const total = () => Object.keys(region().names).length;
+const hasCities = () => Boolean(region().cities);
 
-// Apply custom names
-function applyCustomNames() {
-  // Update page title and app title
-  const titleText = `${customNames.user1} and ${customNames.user2}'s State Tracker`;
-  pageTitle.textContent = titleText;
-  appTitle.textContent = titleText;
+// A "layer" is either the region's places (states/countries) or US cities.
+const layerData = (layer) => (layer === 'cities' ? state.visits[CITY_REGION] : visits());
+const layerRegionKey = (layer) => (layer === 'cities' ? CITY_REGION : state.region);
+const layerTotal = (layer) => (layer === 'cities' ? US_CITIES.length : total());
+const layerNouns = (layer) => (layer === 'cities' ? 'cities' : region().nouns);
 
-  // Update stat cards
-  document.getElementById('name-user1').textContent = customNames.user1;
-  document.getElementById('name-user2').textContent = customNames.user2;
-
-  // Update dropdown
-  document.getElementById('dropdown-user1').textContent = customNames.user1;
-  document.getElementById('dropdown-user2').textContent = customNames.user2;
-
-  // Update color modal labels
-  document.getElementById('colorLabel-user1').textContent = customNames.user1;
-  document.getElementById('colorLabel-user2').textContent = customNames.user2;
+function displayName(layer, id) {
+  return layer === 'cities' ? CITY_BY_ID[id].name : region().names[id];
 }
 
-// Apply custom colors
-function applyCustomColors() {
-  // Update CSS custom properties
-  document.documentElement.style.setProperty('--color-ben', customColors.ben);
-  document.documentElement.style.setProperty('--color-matt', customColors.matt);
-  document.documentElement.style.setProperty('--color-both', customColors.both);
-  document.documentElement.style.setProperty('--color-together', customColors.together);
+function statusLabel(status) {
+  return {
+    none: 'Not yet',
+    ben: `${state.names.user1} only`,
+    matt: `${state.names.user2} only`,
+    both: 'Both, separately',
+    together: 'Together'
+  }[status];
+}
 
-  // Update stat card color indicators
-  document.querySelectorAll('.stat-card').forEach((card, index) => {
-    const indicator = card.querySelector('.color-indicator');
-    if (indicator) {
-      const colors = [customColors.ben, customColors.matt, customColors.both, customColors.together];
-      indicator.style.background = colors[index];
-    }
+function categoryCount(category, data = visits()) {
+  const { includes } = CATEGORIES[category];
+  return Object.values(data).filter((s) => s in includes).length;
+}
+
+function flagEmoji(code) {
+  return String.fromCodePoint(...[...code].map((ch) => 0x1F1E6 + ch.charCodeAt(0) - 65));
+}
+
+function colorsEqual(a, b) {
+  return Object.keys(b).every((k) => (a[k] || '').toLowerCase() === b[k].toLowerCase());
+}
+
+function dot(status, size) {
+  const d = document.createElement('span');
+  d.className = 'dot';
+  if (size) { d.style.width = d.style.height = `${size}px`; }
+  if (status && status !== 'none') d.style.background = `var(--c-${status})`;
+  return d;
+}
+
+let toastTimer;
+function toast(message, isError = false) {
+  clearTimeout(toastTimer);
+  el.toast.textContent = message;
+  el.toast.classList.toggle('error', isError);
+  el.toast.classList.add('show');
+  toastTimer = setTimeout(() => el.toast.classList.remove('show'), 2600);
+}
+
+function animateNumber(node, to) {
+  const from = Number(node.dataset.value || 0);
+  node.dataset.value = to;
+  if (from === to) { node.textContent = to; return; }
+  const start = performance.now();
+  const duration = 600;
+  const step = (now) => {
+    const t = Math.min(1, (now - start) / duration);
+    const eased = 1 - Math.pow(1 - t, 3);
+    node.textContent = Math.round(from + (to - from) * eased);
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function confetti(x, y, color) {
+  const palette = [color, color, ...Object.values(state.colors)];
+  for (let i = 0; i < 22; i++) {
+    const piece = document.createElement('span');
+    piece.className = 'confetti';
+    const angle = Math.random() * Math.PI * 2;
+    const dist = 40 + Math.random() * 90;
+    piece.style.left = `${x}px`;
+    piece.style.top = `${y}px`;
+    piece.style.background = palette[i % palette.length];
+    piece.style.setProperty('--dx', `${Math.cos(angle) * dist}px`);
+    piece.style.setProperty('--dy', `${Math.sin(angle) * dist - 30}px`);
+    piece.style.setProperty('--rot', `${Math.random() * 540 - 270}deg`);
+    if (i % 3 === 0) piece.style.borderRadius = '50%';
+    el.confetti.appendChild(piece);
+    setTimeout(() => piece.remove(), 1000);
+  }
+}
+
+function replay(node, className) {
+  node.classList.remove(className);
+  void node.getBoundingClientRect();
+  node.classList.add(className);
+}
+
+// ---------- API ----------
+
+async function api(path, options = {}) {
+  const res = await fetch(`${API}${path}`, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options
   });
-
-  // Update dropdown color indicators
-  document.querySelector('[data-status="ben"] .color-indicator').style.background = customColors.ben;
-  document.querySelector('[data-status="matt"] .color-indicator').style.background = customColors.matt;
-  document.querySelector('[data-status="both"] .color-indicator').style.background = customColors.both;
-  document.querySelector('[data-status="together"] .color-indicator').style.background = customColors.together;
+  if (!res.ok) throw new Error(`${options.method || 'GET'} ${path} failed: ${res.status}`);
+  return res.json();
 }
 
-// Show/hide loading state
-function setLoading(isLoading) {
-  if (isLoading) {
-    loadingSpinner.classList.remove('hidden');
-    mainContent.classList.add('hidden');
-  } else {
-    loadingSpinner.classList.add('hidden');
-    mainContent.classList.remove('hidden');
+async function loadAll() {
+  const [settings, us, europe, cities] = await Promise.all([
+    api('/settings'), api('/states?region=us'), api('/states?region=europe'), api(`/states?region=${CITY_REGION}`)
+  ]);
+  state.visits = { us, europe, [CITY_REGION]: cities };
+  if (settings.names) state.names = settings.names;
+  if (settings.colors && !colorsEqual(settings.colors, V1_DEFAULT_COLORS)) {
+    state.colors = { ...DEFAULT_COLORS, ...settings.colors };
   }
 }
 
-// Show toast notification
-function showStatus(message, isError = false) {
-  statusMessage.textContent = message;
-  statusMessage.className = isError ? 'toast error' : 'toast success';
-
-  // Auto-hide after 3 seconds with slide-out animation
-  setTimeout(() => {
-    statusMessage.style.animation = 'slideOutRight 0.3s ease';
-    setTimeout(() => {
-      statusMessage.className = 'toast hidden';
-      statusMessage.style.animation = '';
-    }, 300);
-  }, 3000);
+function persistStatus(regionKey, id, status) {
+  if (status === 'none') {
+    return api(`/states/${id}?region=${regionKey}`, { method: 'DELETE' });
+  }
+  return api(`/states/${id}`, { method: 'POST', body: JSON.stringify({ status, region: regionKey }) });
 }
 
-// Load state data from API
-async function loadData(region = 'us') {
-  try {
-    const response = await fetch(`${API_URL}/states?region=${region}`);
-    if (!response.ok) throw new Error('Failed to load data');
-    const data = await response.json();
+// ---------- rendering ----------
 
-    if (region === 'us') {
-      stateData = data;
-      console.log('Loaded US state data:', stateData);
-    } else {
-      europeData = data;
-      console.log('Loaded Europe data:', europeData);
+function applyTheme() {
+  const root = document.documentElement.style;
+  for (const [status, color] of Object.entries(state.colors)) root.setProperty(`--c-${status}`, color);
+
+  const { user1, user2 } = state.names;
+  $('titleName1').textContent = user1;
+  $('titleName2').textContent = user2;
+  $('stampText').textContent = `${user1[0] || ''}&${user2[0] || ''}`.toUpperCase();
+  document.title = `${user1} & ${user2} · Travel Map`;
+}
+
+function renderMap() {
+  const { paths, names, viewBox, noun, nouns } = region();
+  el.map.setAttribute('viewBox', viewBox);
+  el.paths.innerHTML = '';
+  const data = visits();
+
+  for (const [id, d] of Object.entries(paths)) {
+    if (!names[id]) continue;
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    path.dataset.id = id;
+    path.classList.add('place');
+    if (data[id]) path.dataset.status = data[id];
+    el.paths.appendChild(path);
+  }
+
+  renderCities();
+
+  el.search.placeholder = hasCities() ? `Find a ${noun} or city…` : `Find a ${noun}…`;
+  $('mapHint').textContent = hasCities() && state.showCities ? `tap a ${noun} or a city dot` : `tap a ${noun} to mark it`;
+  $('tagline').textContent = hasCities()
+    ? `${total()} ${nouns} + ${US_CITIES.length} cities, one trip at a time`
+    : `${total()} ${nouns}, one trip at a time`;
+  el.map.animate([{ opacity: 0, transform: 'scale(.98)' }, { opacity: 1, transform: 'none' }],
+    { duration: 400, easing: 'ease-out' });
+}
+
+function renderCities() {
+  el.cities.innerHTML = '';
+  el.mapCard.classList.toggle('no-cities', !hasCities());
+  el.mapCard.classList.toggle('cities-on', hasCities() && state.showCities);
+  el.layerSwitch.classList.toggle('on', state.showCities);
+  if (!hasCities()) return;
+
+  const data = state.visits[CITY_REGION];
+  const ns = 'http://www.w3.org/2000/svg';
+  for (const city of US_CITIES) {
+    const g = document.createElementNS(ns, 'g');
+    g.classList.add('city');
+    g.dataset.id = city.id;
+    if (data[city.id]) g.dataset.status = data[city.id];
+    for (const [cls, r] of [['hit', 10], ['ring', 6.5], ['mark', 4.5]]) {
+      const c = document.createElementNS(ns, 'circle');
+      c.classList.add(cls);
+      c.setAttribute('cx', city.x);
+      c.setAttribute('cy', city.y);
+      c.setAttribute('r', r);
+      g.appendChild(c);
     }
-  } catch (error) {
-    console.error(`Error loading ${region} data:`, error);
-    showStatus('Failed to load data from server', true);
-    if (region === 'us') {
-      stateData = {};
-    } else {
-      europeData = {};
-    }
+    el.cities.appendChild(g);
   }
 }
 
-// Load settings (colors and names) from API
-async function loadSettings() {
-  try {
-    const response = await fetch(`${API_URL}/settings`);
-    if (!response.ok) throw new Error('Failed to load settings');
-    const settings = await response.json();
-
-    if (settings.colors) {
-      customColors = settings.colors;
-    }
-    if (settings.names) {
-      customNames = settings.names;
-    }
-    console.log('Loaded colors:', customColors);
-    console.log('Loaded names:', customNames);
-  } catch (error) {
-    console.error('Error loading settings:', error);
-    // Use defaults if loading fails
-    customColors = { ...DEFAULT_COLORS };
-    customNames = { ...DEFAULT_NAMES };
+function buildStats() {
+  el.stats.innerHTML = '';
+  for (const [category, { color }] of Object.entries(CATEGORIES)) {
+    const card = document.createElement('button');
+    card.className = 'stat';
+    card.dataset.category = category;
+    card.style.setProperty('--c', `var(--c-${color})`);
+    card.innerHTML = `
+      <div class="stat-label"><span class="dot"></span><span class="stat-name"></span></div>
+      <div class="stat-row">
+        <span class="stat-count">0</span><span class="stat-total"></span>
+        <span class="stat-pct"></span>
+      </div>
+      <div class="bar"><span></span></div>
+      <div class="stat-cities"><span class="stat-cities-text"></span><span class="mini-bar"><span></span></span></div>`;
+    card.addEventListener('click', () => openDrawer(category));
+    el.stats.appendChild(card);
   }
 }
 
-// Save settings to API
-async function saveSettings(key, value) {
-  try {
-    const response = await fetch(`${API_URL}/settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key, value })
+function categoryName(category) {
+  return { user1: state.names.user1, user2: state.names.user2, both: 'Both of us', together: 'Together' }[category];
+}
+
+function renderStats() {
+  const max = total();
+  const cityData = state.visits[CITY_REGION];
+  for (const card of el.stats.children) {
+    const category = card.dataset.category;
+    const count = categoryCount(category);
+    const pct = Math.round((count / max) * 100);
+    card.querySelector('.stat-name').textContent = categoryName(category);
+    animateNumber(card.querySelector('.stat-count'), count);
+    card.querySelector('.stat-total').textContent = `/ ${max}`;
+    card.querySelector('.stat-pct').textContent = `${pct}%`;
+    card.querySelector('.bar > span').style.width = `${pct}%`;
+    card.style.setProperty('--pct', `${(count / max) * 100}%`);
+
+    const cityLine = card.querySelector('.stat-cities');
+    cityLine.classList.toggle('hidden', !hasCities());
+    if (hasCities()) {
+      const cityCount = categoryCount(category, cityData);
+      card.querySelector('.stat-cities-text').textContent = `🏙 ${cityCount} / ${US_CITIES.length} cities`;
+      card.querySelector('.mini-bar > span').style.width = `${(cityCount / US_CITIES.length) * 100}%`;
+    }
+  }
+  renderCityList();
+}
+
+// Visited cities under the map: capitals first, then everything else.
+function renderCityList() {
+  const box = $('visitedCities');
+  box.classList.toggle('hidden', !hasCities());
+  if (!hasCities()) return;
+
+  const data = state.visits[CITY_REGION];
+  const visited = US_CITIES.filter((c) => data[c.id]).sort((a, b) => a.name.localeCompare(b.name));
+  const capitals = visited.filter((c) => c.capital);
+  const others = visited.filter((c) => !c.capital);
+  const capitalTotal = US_CITIES.filter((c) => c.capital).length;
+
+  $('vcTotal').textContent = `${visited.length} of ${US_CITIES.length}`;
+  $('vcCapitalsCount').textContent = `${capitals.length} of ${capitalTotal}`;
+  $('vcOtherCount').textContent = `${others.length} of ${US_CITIES.length - capitalTotal}`;
+  fillCityGrid($('vcCapitals'), capitals, 'No capitals yet');
+  fillCityGrid($('vcOther'), others, 'None yet. Mark a city dot on the map!');
+}
+
+function fillCityGrid(list, cities, emptyText) {
+  list.innerHTML = '';
+  if (!cities.length) {
+    const li = document.createElement('li');
+    li.className = 'vc-empty';
+    li.textContent = emptyText;
+    list.appendChild(li);
+    return;
+  }
+  const data = state.visits[CITY_REGION];
+  cities.forEach((city, i) => {
+    const status = data[city.id];
+    const li = document.createElement('li');
+    const item = document.createElement('button');
+    item.className = 'vc-item';
+    item.style.setProperty('--c', `var(--c-${status})`);
+    item.style.animationDelay = `${Math.min(i, 20) * 20}ms`;
+    const name = document.createElement('span');
+    name.className = 'vc-name';
+    name.textContent = city.name;
+    const st = document.createElement('span');
+    st.className = 'vc-state';
+    st.textContent = city.state;
+    const label = document.createElement('span');
+    label.className = 'vc-status';
+    label.textContent = statusLabel(status);
+    const marker = document.createElement('span');
+    marker.className = 'dot';
+    const text = document.createElement('span');
+    text.className = 'vc-text';
+    text.append(name, label);
+    item.append(marker, text, st);
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!state.showCities) el.layerSwitch.click();
+      const g = el.cities.querySelector(`[data-id="${city.id}"]`);
+      if (g) { el.cities.appendChild(g); replay(g, 'pop'); }
+      openPicker({ layer: 'cities', id: city.id }, e.clientX, e.clientY);
     });
-
-    if (!response.ok) throw new Error('Failed to save settings');
-    console.log(`Saved ${key}:`, value);
-  } catch (error) {
-    console.error('Error saving settings:', error);
-    showStatus('Failed to save settings', true);
-  }
-}
-
-// Save state data to API
-async function saveState(stateId, status, region = null) {
-  const regionParam = region || currentRegion;
-  try {
-    if (status === 'none') {
-      const response = await fetch(`${API_URL}/states/${stateId}?region=${regionParam}`, {
-        method: 'DELETE'
-      });
-      if (!response.ok) throw new Error('Failed to delete state');
-    } else {
-      const response = await fetch(`${API_URL}/states/${stateId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status, region: regionParam })
-      });
-      if (!response.ok) throw new Error('Failed to save state');
-    }
-    console.log(`Saved ${stateId} (${regionParam}): ${status}`);
-  } catch (error) {
-    console.error('Error saving state:', error);
-    showStatus('Failed to save changes', true);
-  }
-}
-
-// Load SVG paths for the current region
-function loadMap(region = null) {
-  if (region) {
-    currentRegion = region;
-  }
-
-  const regionConfig = REGIONS[currentRegion];
-  const paths = regionConfig.paths;
-  const viewBox = regionConfig.viewBox;
-
-  // Clear existing paths
-  mapSvg.innerHTML = '';
-
-  // Update viewBox
-  mapSvg.setAttribute('viewBox', viewBox);
-
-  Object.keys(paths).forEach(stateId => {
-    const pathData = paths[stateId];
-
-    // Skip placeholder entries
-    if (pathData === 'PASTE_PATH_HERE') {
-      return;
-    }
-
-    const newPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    newPath.setAttribute('d', pathData);
-    newPath.setAttribute('id', stateId);
-    newPath.classList.add('state-path');
-
-    // Set initial color based on saved data
-    updateStateColor(newPath, stateId);
-
-    // Add event listeners
-    newPath.addEventListener('click', handleStateClick);
-    newPath.addEventListener('mouseenter', handleStateHover);
-    newPath.addEventListener('mouseleave', handleStateLeave);
-    newPath.addEventListener('mousemove', handleStateMove);
-
-    mapSvg.appendChild(newPath);
+    li.appendChild(item);
+    list.appendChild(li);
   });
-
-  updateStats();
 }
 
-function updateStateColor(path, stateId) {
-  const data = getCurrentData();
-  const status = data[stateId] || 'none';
-  path.classList.remove('status-ben', 'status-matt', 'status-both', 'status-together');
-  if (status !== 'none') {
-    path.classList.add(`status-${status}`);
-    // Apply custom color
-    path.style.fill = customColors[status];
+function render() {
+  applyTheme();
+  renderMap();
+  renderStats();
+}
+
+// ---------- map interaction ----------
+
+function showTooltip(name, status) {
+  el.tooltip.innerHTML = '';
+  const n = document.createElement('span');
+  n.textContent = name;
+  const tip = document.createElement('span');
+  tip.className = 'tip-status';
+  tip.textContent = status && status !== 'none' ? statusLabel(status) : '';
+  el.tooltip.append(n, tip);
+  el.tooltip.classList.add('show');
+}
+
+function hideHover() {
+  el.outline.classList.remove('show');
+  el.tooltip.classList.remove('show');
+}
+window.addEventListener('scroll', hideHover, { passive: true });
+
+el.map.addEventListener('pointermove', (e) => {
+  el.tooltip.style.left = `${e.clientX + 14}px`;
+  el.tooltip.style.top = `${e.clientY + 18}px`;
+});
+
+el.paths.addEventListener('pointerover', (e) => {
+  const path = e.target.closest('.place');
+  if (!path) return;
+  el.outline.setAttribute('d', path.getAttribute('d'));
+  el.outline.classList.add('show');
+  if (e.pointerType === 'mouse') showTooltip(region().names[path.dataset.id], path.dataset.status);
+});
+
+el.paths.addEventListener('pointerout', (e) => {
+  if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.place')) return;
+  hideHover();
+});
+
+el.paths.addEventListener('click', (e) => {
+  const path = e.target.closest('.place');
+  if (!path) return;
+  e.stopPropagation();
+  hideHover();
+  openPicker({ layer: 'places', id: path.dataset.id }, e.clientX, e.clientY);
+});
+
+el.cities.addEventListener('pointerover', (e) => {
+  const g = e.target.closest('.city');
+  if (!g) return;
+  el.outline.classList.remove('show');
+  const city = CITY_BY_ID[g.dataset.id];
+  if (e.pointerType === 'mouse') showTooltip(`${city.name}, ${city.state}`, g.dataset.status);
+});
+
+el.cities.addEventListener('pointerout', (e) => {
+  if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.city')) return;
+  hideHover();
+});
+
+el.cities.addEventListener('click', (e) => {
+  const g = e.target.closest('.city');
+  if (!g) return;
+  e.stopPropagation();
+  hideHover();
+  openPicker({ layer: 'cities', id: g.dataset.id }, e.clientX, e.clientY);
+});
+
+el.layerSwitch.addEventListener('click', () => {
+  state.showCities = !state.showCities;
+  localStorage.setItem('showCities', state.showCities ? 'on' : 'off');
+  el.layerSwitch.classList.toggle('on', state.showCities);
+  el.mapCard.classList.toggle('cities-on', state.showCities);
+  $('mapHint').textContent = state.showCities ? `tap a ${region().noun} or a city dot` : `tap a ${region().noun} to mark it`;
+  closePicker();
+});
+
+// ---------- picker ----------
+
+function openPicker(target, x, y) {
+  state.pickerFor = { ...target, x, y };
+  const { layer, id } = target;
+  const current = layerData(layer)[id] || 'none';
+  const city = layer === 'cities' ? CITY_BY_ID[id] : null;
+
+  el.pickerTitle.textContent = displayName(layer, id);
+  if (city) {
+    el.pickerSub.textContent = city.state === 'DC' ? 'Its own thing, not part of a state' : STATE_NAMES[city.state];
+  } else if (hasCities()) {
+    const n = US_CITIES.filter((c) => c.state === id).length;
+    el.pickerSub.textContent = n ? `${n} ${n === 1 ? 'city' : 'cities'} on the map` : '';
   } else {
-    path.style.fill = '';
+    el.pickerSub.textContent = '';
   }
+
+  el.pickerOptions.innerHTML = '';
+  STATUSES.forEach((status, i) => {
+    const option = document.createElement('button');
+    option.className = 'picker-option' + (status === current ? ' current' : '');
+    const label = document.createElement('span');
+    label.textContent = statusLabel(status);
+    const key = document.createElement('span');
+    key.className = 'key';
+    key.textContent = status === current ? '✓' : i;
+    option.append(dot(status), label, key);
+    option.addEventListener('mouseenter', () => renderCascadeHint(city, status));
+    option.addEventListener('click', (e) => {
+      e.stopPropagation();
+      choose(status);
+    });
+    el.pickerOptions.appendChild(option);
+  });
+  renderCascadeHint(city, current);
+
+  // Keep it on screen.
+  el.picker.classList.add('show');
+  const { width, height } = el.picker.getBoundingClientRect();
+  const left = Math.min(x + 8, window.innerWidth - width - 12);
+  const top = Math.min(y + 8, window.innerHeight - height - 12);
+  el.picker.style.left = `${Math.max(12, left)}px`;
+  el.picker.style.top = `${Math.max(12, top)}px`;
 }
 
-function handleStateClick(e) {
-  e.stopPropagation();
-  currentState = e.target.getAttribute('id');
-
-  // Set the dropdown header to show the state/country name
-  const names = getCurrentNames();
-  dropdownHeader.textContent = names[currentState];
-  hideTooltip();
-
-  dropdown.style.left = `${e.clientX}px`;
-  dropdown.style.top = `${e.clientY}px`;
-  dropdown.classList.add('show');
+// Live preview, under the options, of what happens to the city's state.
+function renderCascadeHint(city, status) {
+  el.cascadeHint.innerHTML = '';
+  if (!city) return;
+  if (city.state === 'DC') {
+    el.cascadeHint.textContent = 'D.C. stands alone, so no state changes';
+    return;
+  }
+  const before = state.visits.us[city.state] || 'none';
+  const after = mergeStatus(before, status);
+  const text = document.createElement('span');
+  const strong = document.createElement('b');
+  strong.textContent = statusLabel(after === before ? before : after);
+  text.append(`${STATE_NAMES[city.state]} ${after === before ? 'stays ' : 'becomes '}`, strong, after === before ? '' : ' too');
+  el.cascadeHint.append(dot(after, 10), text);
 }
 
-function handleStateHover(e) {
-  const stateId = e.target.getAttribute('id');
-  const names = getCurrentNames();
-  tooltip.textContent = names[stateId];
-  tooltip.classList.add('show');
+function closePicker() {
+  el.picker.classList.remove('show');
+  state.pickerFor = null;
 }
 
-function hideTooltip() {
-  tooltip.classList.remove('show');
+function choose(status) {
+  if (!state.pickerFor) return;
+  const { layer, id, x, y } = state.pickerFor;
+  closePicker();
+  setStatus(layer, id, status, x, y);
 }
 
-function handleStateLeave() {
-  hideTooltip();
-}
+async function setStatus(layer, id, status, x, y) {
+  const regionKey = layerRegionKey(layer);
+  const previous = state.visits[regionKey][id] || 'none';
+  if (previous === status) return;
 
-// mouseleave doesn't fire when the page scrolls or a modal covers the map,
-// which left the tooltip stuck on screen.
-window.addEventListener('scroll', hideTooltip, { passive: true });
+  // Marking a city may raise its state too (never lowers it).
+  const city = layer === 'cities' ? CITY_BY_ID[id] : null;
+  const stateId = city && city.state !== 'DC' ? city.state : null;
+  const statePrevious = stateId ? state.visits.us[stateId] || 'none' : null;
+  const stateNext = stateId ? mergeStatus(statePrevious, status) : null;
+  const cascades = stateId && stateNext !== statePrevious;
 
-function handleStateMove(e) {
-  tooltip.style.left = `${e.clientX + 15}px`;
-  tooltip.style.top = `${e.clientY + 15}px`;
-}
+  const placesData = state.visits[state.region];
+  const togetherBefore = categoryCount('together', placesData);
 
-// Handle dropdown selection
-dropdown.addEventListener('click', async (e) => {
-  const item = e.target.closest('.dropdown-item');
-  if (item && currentState) {
-    const status = item.dataset.status;
-    const data = getCurrentData();
+  applyStatus(regionKey, id, status);
+  if (cascades) applyStatus('us', stateId, stateNext);
 
-    if (status === 'none') {
-      delete data[currentState];
-    } else {
-      data[currentState] = status;
+  if (status !== 'none') {
+    popOnMap(layer, id);
+    if (cascades) setTimeout(() => popOnMap('places', stateId), 250);
+    confetti(x, y, state.colors[status]);
+  }
+
+  if (cascades) {
+    setTimeout(() => toast(`${STATE_NAMES[stateId]} is now ${statusLabel(stateNext)} too`), 400);
+  } else {
+    const togetherAfter = categoryCount('together', placesData);
+    if (togetherAfter > togetherBefore && togetherAfter % 5 === 0) {
+      setTimeout(() => toast(`🎉 ${togetherAfter} ${region().nouns} together!`), 500);
     }
-
-    const path = document.getElementById(currentState);
-    updateStateColor(path, currentState);
-    updateStats();
-    await saveState(currentState, status);
-
-    dropdown.classList.remove('show');
-    currentState = null;
   }
-});
 
-// Close dropdown when clicking outside
+  try {
+    await Promise.all([
+      persistStatus(regionKey, id, status),
+      cascades ? persistStatus('us', stateId, stateNext) : null
+    ]);
+  } catch (err) {
+    console.error(err);
+    // Put both back, and make sure the server matches what's on screen.
+    applyStatus(regionKey, id, previous);
+    if (cascades) applyStatus('us', stateId, statePrevious);
+    persistStatus(regionKey, id, previous).catch(() => {});
+    if (cascades) persistStatus('us', stateId, statePrevious).catch(() => {});
+    toast("Couldn't save that, try again", true);
+  }
+}
+
+function popOnMap(layer, id) {
+  if (layer === 'cities') {
+    const g = el.cities.querySelector(`[data-id="${id}"]`);
+    if (g) { el.cities.appendChild(g); replay(g, 'pop'); }
+    return;
+  }
+  const path = el.paths.querySelector(`[data-id="${id}"]`);
+  if (path) {
+    el.paths.appendChild(path); // bring to front so the pop isn't clipped by neighbours
+    replay(path, 'pop');
+  }
+}
+
+function applyStatus(regionKey, id, status) {
+  const data = state.visits[regionKey];
+  if (status === 'none') delete data[id];
+  else data[id] = status;
+
+  let node = null;
+  if (regionKey === CITY_REGION && hasCities()) node = el.cities.querySelector(`[data-id="${id}"]`);
+  else if (regionKey === state.region) node = el.paths.querySelector(`[data-id="${id}"]`);
+  if (node) {
+    if (status === 'none') delete node.dataset.status;
+    else node.dataset.status = status;
+  }
+  renderStats();
+  if (state.drawerCategory) renderDrawerList();
+}
+
 document.addEventListener('click', (e) => {
-  if (!e.target.closest('#settingsBtn')) {
-    settingsMenu.classList.remove('show');
+  if (!el.picker.contains(e.target)) closePicker();
+  if (!e.target.closest('.search')) el.results.classList.remove('show');
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closePicker();
+    closeDrawer();
+    closeSettings();
+    el.results.classList.remove('show');
+    return;
   }
-  dropdown.classList.remove('show');
-});
-
-// Settings menu toggle
-settingsBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  settingsMenu.classList.toggle('show');
-});
-
-// Customize names button
-customizeNamesBtn.addEventListener('click', () => {
-  settingsMenu.classList.remove('show');
-
-  // Load current names into inputs
-  nameUser1.value = customNames.user1;
-  nameUser2.value = customNames.user2;
-
-  namesModalOverlay.classList.add('show');
-});
-
-// Cancel names customization
-cancelNamesBtn.addEventListener('click', () => {
-  namesModalOverlay.classList.remove('show');
-});
-
-// Close names modal when clicking overlay
-namesModalOverlay.addEventListener('click', (e) => {
-  if (e.target === namesModalOverlay) {
-    namesModalOverlay.classList.remove('show');
+  if (state.pickerFor && /^[0-4]$/.test(e.key) && document.activeElement !== el.search) {
+    choose(STATUSES[Number(e.key)]);
   }
 });
 
-// Save custom names
-saveNamesBtn.addEventListener('click', async () => {
-  const name1 = nameUser1.value.trim();
-  const name2 = nameUser2.value.trim();
+// ---------- search ----------
 
-  if (!name1 || !name2) {
-    showStatus('Names cannot be empty', true);
+let searchMatches = [];
+let searchIndex = 0;
+
+function searchEntries() {
+  const places = Object.entries(region().names).map(([id, name]) => ({ layer: 'places', id, name, label: name }));
+  if (!hasCities()) return places;
+  const cities = US_CITIES.map((c) => ({ layer: 'cities', id: c.id, name: c.name, label: `${c.name}, ${c.state}` }));
+  return places.concat(cities);
+}
+
+el.search.addEventListener('input', () => {
+  const q = el.search.value.trim().toLowerCase();
+  searchMatches = q
+    ? searchEntries()
+        .filter((m) => m.name.toLowerCase().includes(q) || (m.layer === 'places' && m.id.toLowerCase() === q))
+        .sort((a, b) => a.name.toLowerCase().indexOf(q) - b.name.toLowerCase().indexOf(q) || a.name.localeCompare(b.name))
+        .slice(0, 7)
+    : [];
+  searchIndex = 0;
+  renderSearch();
+});
+
+el.search.addEventListener('keydown', (e) => {
+  if (!searchMatches.length) return;
+  if (e.key === 'ArrowDown') { searchIndex = (searchIndex + 1) % searchMatches.length; renderSearch(); e.preventDefault(); }
+  if (e.key === 'ArrowUp') { searchIndex = (searchIndex - 1 + searchMatches.length) % searchMatches.length; renderSearch(); e.preventDefault(); }
+  if (e.key === 'Enter') pickSearch(searchMatches[searchIndex]);
+});
+
+function renderSearch() {
+  el.results.innerHTML = '';
+  searchMatches.forEach((match, i) => {
+    const li = document.createElement('li');
+    li.className = i === searchIndex ? 'active' : '';
+    li.textContent = `${match.layer === 'cities' ? '🏙 ' : ''}${match.label}`;
+    li.appendChild(dot(layerData(match.layer)[match.id]));
+    li.addEventListener('click', (e) => { e.stopPropagation(); pickSearch(match); });
+    el.results.appendChild(li);
+  });
+  el.results.classList.toggle('show', searchMatches.length > 0);
+}
+
+function pickSearch(match) {
+  el.search.value = '';
+  el.search.blur();
+  searchMatches = [];
+  renderSearch();
+
+  let node;
+  if (match.layer === 'cities') {
+    if (!state.showCities) el.layerSwitch.click();
+    node = el.cities.querySelector(`[data-id="${match.id}"]`);
+    if (node) { el.cities.appendChild(node); replay(node, 'pop'); }
+  } else {
+    node = el.paths.querySelector(`[data-id="${match.id}"]`);
+    if (node) {
+      replay(node, 'ping');
+      setTimeout(() => node.classList.remove('ping'), 2500);
+    }
+  }
+  if (!node) return;
+  const box = node.getBoundingClientRect();
+  openPicker({ layer: match.layer, id: match.id }, box.left + box.width / 2, box.top + box.height / 2);
+}
+
+// ---------- region toggle ----------
+
+el.regionToggle.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-region]');
+  if (!btn || btn.dataset.region === state.region) return;
+  state.region = btn.dataset.region;
+  el.regionToggle.dataset.region = state.region;
+  el.regionToggle.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+  closePicker();
+  hideHover();
+  renderMap();
+  renderStats();
+});
+
+// ---------- drawer ----------
+
+function openDrawer(category) {
+  state.drawerCategory = category;
+  state.drawerLayer = 'places';
+  state.sort = 'name';
+  renderDrawerList();
+  el.drawer.classList.add('show');
+  el.drawerScrim.classList.add('show');
+}
+
+function closeDrawer() {
+  state.drawerCategory = null;
+  el.drawer.classList.remove('show');
+  el.drawerScrim.classList.remove('show');
+}
+
+function renderDrawerList() {
+  const category = state.drawerCategory;
+  const layer = hasCities() ? state.drawerLayer : 'places';
+  const { color, includes } = CATEGORIES[category];
+  const { names, label } = region();
+  const nouns = layerNouns(layer);
+  const data = layerData(layer);
+  const count = categoryCount(category, data);
+
+  el.drawerKicker.innerHTML = '';
+  el.drawerKicker.append(dot(color), label);
+
+  el.drawerTitle.textContent = {
+    user1: `${state.names.user1}'s ${count} ${nouns}`,
+    user2: `${state.names.user2}'s ${count} ${nouns}`,
+    both: `${count} ${nouns} we've both seen`,
+    together: `${count} ${nouns} together`
+  }[category];
+
+  el.layerTabs.classList.toggle('hidden', !hasCities());
+  el.layerTabs.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.dataset.layer === layer));
+  el.sortChips.classList.toggle('hidden', category === 'together');
+  el.sortChips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.dataset.sort === state.sort));
+
+  const typeOrder = { Solo: 0, Separately: 1, Together: 2 };
+  const items = Object.entries(data)
+    .filter(([id, status]) => status in includes && (layer === 'cities' ? CITY_BY_ID[id] : names[id]))
+    .map(([id, status]) => ({ id, name: displayName(layer, id), tag: includes[status] }))
+    .sort((a, b) =>
+      (state.sort === 'type' ? typeOrder[a.tag] - typeOrder[b.tag] : 0) || a.name.localeCompare(b.name));
+
+  el.placeList.innerHTML = '';
+  if (!items.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.innerHTML = `<span class="big">🧳</span><span></span>`;
+    li.lastChild.textContent = `No ${nouns} yet. Time for a trip?`;
+    el.placeList.appendChild(li);
     return;
   }
 
-  customNames = {
-    user1: name1,
-    user2: name2
-  };
-
-  // Save to database
-  await saveSettings('names', customNames);
-
-  // Apply names
-  applyCustomNames();
-
-  namesModalOverlay.classList.remove('show');
-  showStatus('Names saved successfully!');
-});
-
-// Reset data button
-resetDataBtn.addEventListener('click', () => {
-  settingsMenu.classList.remove('show');
-  modalOverlay.classList.add('show');
-});
-
-// Cancel modal
-cancelBtn.addEventListener('click', () => {
-  modalOverlay.classList.remove('show');
-});
-
-// Close modal when clicking overlay
-modalOverlay.addEventListener('click', (e) => {
-  if (e.target === modalOverlay) {
-    modalOverlay.classList.remove('show');
-  }
-});
-
-// Confirm reset
-confirmResetBtn.addEventListener('click', async () => {
-  try {
-    const response = await fetch(`${API_URL}/reset`, {
-      method: 'POST'
-    });
-
-    if (!response.ok) throw new Error('Reset failed');
-
-    stateData = {};
-    europeData = {};
-    loadMap();
-    modalOverlay.classList.remove('show');
-    showStatus('All data has been reset');
-  } catch (error) {
-    console.error('Error resetting data:', error);
-    showStatus('Failed to reset data', true);
-  }
-});
-
-// Customize colors button
-customizeColorsBtn.addEventListener('click', () => {
-  settingsMenu.classList.remove('show');
-
-  // Load current colors into inputs
-  colorBen.value = customColors.ben;
-  colorMatt.value = customColors.matt;
-  colorBoth.value = customColors.both;
-  colorTogether.value = customColors.together;
-
-  colorModalOverlay.classList.add('show');
-});
-
-// Cancel color customization
-cancelColorBtn.addEventListener('click', () => {
-  colorModalOverlay.classList.remove('show');
-});
-
-// Close color modal when clicking overlay
-colorModalOverlay.addEventListener('click', (e) => {
-  if (e.target === colorModalOverlay) {
-    colorModalOverlay.classList.remove('show');
-  }
-});
-
-// Reset to default colors
-resetToDefaultBtn.addEventListener('click', () => {
-  colorBen.value = DEFAULT_COLORS.ben;
-  colorMatt.value = DEFAULT_COLORS.matt;
-  colorBoth.value = DEFAULT_COLORS.both;
-  colorTogether.value = DEFAULT_COLORS.together;
-});
-
-// Save custom colors
-saveColorsBtn.addEventListener('click', async () => {
-  customColors = {
-    ben: colorBen.value,
-    matt: colorMatt.value,
-    both: colorBoth.value,
-    together: colorTogether.value
-  };
-
-  // Save to database
-  await saveSettings('colors', customColors);
-
-  // Apply colors
-  applyCustomColors();
-  loadMap();
-
-  colorModalOverlay.classList.remove('show');
-  showStatus('Colors saved successfully!');
-});
-
-function updateStats() {
-  const data = getCurrentData();
-  const total = REGIONS[currentRegion].total;
-
-  const counts = {
-    ben: 0,
-    matt: 0,
-    both: 0,
-    together: 0
-  };
-
-  Object.values(data).forEach(status => {
-    if (status === 'ben') {
-      counts.ben++;
-    } else if (status === 'matt') {
-      counts.matt++;
-    } else if (status === 'both') {
-      counts.ben++;
-      counts.matt++;
-      counts.both++;
-    } else if (status === 'together') {
-      counts.ben++;
-      counts.matt++;
-      counts.both++;
-      counts.together++;
+  items.forEach((item, i) => {
+    const li = document.createElement('li');
+    li.style.animationDelay = `${Math.min(i, 20) * 25}ms`;
+    const badge = document.createElement('span');
+    if (layer === 'cities') {
+      badge.className = 'place-badge code';
+      badge.textContent = CITY_BY_ID[item.id].state;
+    } else if (state.region === 'europe') {
+      badge.className = 'place-badge';
+      badge.textContent = flagEmoji(item.id);
+    } else {
+      badge.className = 'place-badge code';
+      badge.textContent = item.id;
     }
+    const name = document.createElement('span');
+    name.textContent = item.name;
+    li.append(badge, name);
+    if (item.tag) {
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      const tagColor = TAG_COLOR[item.tag] || color;
+      tag.style.setProperty('--c', `var(--c-${tagColor})`);
+      tag.textContent = item.tag;
+      li.appendChild(tag);
+    }
+    el.placeList.appendChild(li);
   });
-
-  // Update display
-  document.getElementById('percent-ben').textContent =
-    `${counts.ben}/${total} (${Math.round(counts.ben / total * 100)}%)`;
-  document.getElementById('percent-matt').textContent =
-    `${counts.matt}/${total} (${Math.round(counts.matt / total * 100)}%)`;
-  document.getElementById('percent-both').textContent =
-    `${counts.both}/${total} (${Math.round(counts.both / total * 100)}%)`;
-  document.getElementById('percent-together').textContent =
-    `${counts.together}/${total} (${Math.round(counts.together / total * 100)}%)`;
 }
 
-// Show states list modal
-function showStatesList(category) {
-  currentModalCategory = category;
-  const visitedStates = [];
-  const data = getCurrentData();
-  const names = getCurrentNames();
-  const regionName = currentRegion === 'us' ? 'States' : 'Countries';
+el.sortChips.addEventListener('click', (e) => {
+  const chip = e.target.closest('.chip');
+  if (!chip) return;
+  state.sort = chip.dataset.sort;
+  renderDrawerList();
+});
+el.layerTabs.addEventListener('click', (e) => {
+  const chip = e.target.closest('.chip');
+  if (!chip) return;
+  state.drawerLayer = chip.dataset.layer;
+  renderDrawerList();
+});
+$('drawerClose').addEventListener('click', closeDrawer);
+el.drawerScrim.addEventListener('click', closeDrawer);
 
-  // Which statuses count toward each card, and the tag shown for each.
-  // Matches updateStats(): "both" includes states visited together.
-  const visitTypesByCategory = {
-    user1: { ben: 'Individual', both: 'Separately', together: 'Together' },
-    user2: { matt: 'Individual', both: 'Separately', together: 'Together' },
-    both: { both: 'Separately', together: 'Together' },
-    together: { together: null }
-  };
-  const visitTypes = visitTypesByCategory[category];
+// ---------- theme ----------
+// 'auto' follows the device (prefers-color-scheme); 'light'/'dark' are explicit overrides.
+// Stored per device, since each of you may want something different.
 
-  Object.entries(data).forEach(([stateId, status]) => {
-    if (status in visitTypes) {
-      visitedStates.push({ id: stateId, name: names[stateId], visitType: visitTypes[status] });
-    }
-  });
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
-  currentVisitedStates = visitedStates;
+function themeChoice() {
+  const saved = localStorage.getItem('theme');
+  return saved === 'light' || saved === 'dark' ? saved : 'auto';
+}
 
-  const categoryLabels = {
-    user1: customNames.user1,
-    user2: customNames.user2,
-    both: 'Both of Us',
-    together: 'Together'
-  };
-  statesListTitle.textContent = `${categoryLabels[category]} - Visited ${regionName}`;
-  statesList.dataset.empty = `No ${regionName.toLowerCase()} visited yet`;
-  hideTooltip();
-
-  // Show/hide sort controls based on category
-  if (category !== 'together') {
-    sortControls.classList.add('show');
-    // Reset to alphabetical sort
-    document.querySelectorAll('.sort-chip').forEach(chip => {
-      chip.classList.toggle('active', chip.dataset.sort === 'alphabetical');
-    });
+function setTheme(choice) {
+  if (choice === 'auto') {
+    localStorage.removeItem('theme');
+    delete document.documentElement.dataset.theme;
   } else {
-    sortControls.classList.remove('show');
+    localStorage.setItem('theme', choice);
+    document.documentElement.dataset.theme = choice;
   }
-
-  // Render the list
-  renderStatesList('alphabetical');
-
-  statesListModalOverlay.classList.add('show');
+  document.querySelectorAll('[data-theme-choice]').forEach((b) =>
+    b.classList.toggle('active', b.dataset.themeChoice === choice));
 }
 
-// Render states list based on sort order
-function renderStatesList(sortOrder) {
-  const states = [...currentVisitedStates];
+function isDark() {
+  const choice = themeChoice();
+  return choice === 'dark' || (choice === 'auto' && darkQuery.matches);
+}
 
-  if (sortOrder === 'alphabetical') {
-    // Sort alphabetically
-    states.sort((a, b) => a.name.localeCompare(b.name));
-  } else if (sortOrder === 'visitType') {
-    // Sort by visit type, then alphabetically within each type
-    const typeOrder = { Individual: 1, Separately: 2, Together: 3 };
-    states.sort((a, b) => {
-      const typeComparison = typeOrder[a.visitType] - typeOrder[b.visitType];
-      if (typeComparison !== 0) return typeComparison;
-      return a.name.localeCompare(b.name);
+$('themeBtn').addEventListener('click', () => setTheme(isDark() ? 'light' : 'dark'));
+$('themeChoice').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-theme-choice]');
+  if (btn) setTheme(btn.dataset.themeChoice);
+});
+setTheme(themeChoice());
+
+// ---------- settings ----------
+
+let draftColors = {};
+
+function openSettings() {
+  $('nameInput1').value = state.names.user1;
+  $('nameInput2').value = state.names.user2;
+  draftColors = { ...state.colors };
+  renderColorGrid();
+  disarmReset();
+  el.settings.classList.add('show');
+  el.settingsScrim.classList.add('show');
+}
+
+function closeSettings() {
+  el.settings.classList.remove('show');
+  el.settingsScrim.classList.remove('show');
+}
+
+function renderColorGrid() {
+  const grid = $('colorGrid');
+  grid.innerHTML = '';
+  for (const status of ['ben', 'matt', 'both', 'together']) {
+    const label = document.createElement('label');
+    label.className = 'color-swatch';
+    const swatch = document.createElement('span');
+    swatch.className = 'dot';
+    swatch.style.background = draftColors[status];
+    const text = document.createElement('span');
+    text.textContent = statusLabel(status);
+    const input = document.createElement('input');
+    input.type = 'color';
+    input.value = draftColors[status];
+    input.addEventListener('input', () => {
+      draftColors[status] = input.value;
+      swatch.style.background = input.value;
     });
+    label.append(swatch, text, input);
+    grid.appendChild(label);
   }
-
-  statesList.innerHTML = '';
-  states.forEach(state => {
-    statesList.appendChild(createStateItem(state));
-  });
 }
 
-// Create a state item element
-function createStateItem(state) {
-  const stateItem = document.createElement('div');
-  stateItem.className = 'state-item';
+$('settingsBtn').addEventListener('click', openSettings);
+$('settingsClose').addEventListener('click', closeSettings);
+el.settingsScrim.addEventListener('click', closeSettings);
+$('resetColorsBtn').addEventListener('click', () => {
+  draftColors = { ...DEFAULT_COLORS };
+  renderColorGrid();
+});
 
-  const stateName = document.createElement('span');
-  stateName.className = 'state-name';
-  stateName.textContent = state.name;
-  stateItem.appendChild(stateName);
+$('saveSettingsBtn').addEventListener('click', async () => {
+  const user1 = $('nameInput1').value.trim();
+  const user2 = $('nameInput2').value.trim();
+  if (!user1 || !user2) return toast('Names can’t be empty', true);
 
-  if (state.visitType) {
-    const visitType = document.createElement('span');
-    visitType.className = 'visit-type';
-    visitType.textContent = state.visitType;
-    stateItem.appendChild(visitType);
+  try {
+    await Promise.all([
+      api('/settings', { method: 'POST', body: JSON.stringify({ key: 'names', value: { user1, user2 } }) }),
+      api('/settings', { method: 'POST', body: JSON.stringify({ key: 'colors', value: draftColors }) })
+    ]);
+    state.names = { user1, user2 };
+    state.colors = { ...draftColors };
+    applyTheme();
+    renderStats();
+    closeSettings();
+    toast('Saved ✨');
+  } catch (err) {
+    console.error(err);
+    toast('Couldn’t save settings', true);
   }
+});
 
-  return stateItem;
+const resetBtn = $('resetAllBtn');
+let resetTimer;
+function disarmReset() {
+  clearTimeout(resetTimer);
+  resetBtn.classList.remove('armed');
+  resetBtn.textContent = 'Reset all data';
 }
-
-// Close states list modal
-closeStatesListBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  statesListModalOverlay.classList.remove('show');
-});
-
-// Prevent clicks inside modal from closing it
-document.querySelector('.states-list-modal')?.addEventListener('click', (e) => {
-  e.stopPropagation();
-});
-
-// Close states list modal when clicking overlay
-statesListModalOverlay.addEventListener('click', (e) => {
-  if (e.target === statesListModalOverlay) {
-    statesListModalOverlay.classList.remove('show');
+resetBtn.addEventListener('click', async () => {
+  if (!resetBtn.classList.contains('armed')) {
+    resetBtn.classList.add('armed');
+    resetBtn.textContent = 'Really? Click again';
+    resetTimer = setTimeout(disarmReset, 4000);
+    return;
+  }
+  disarmReset();
+  try {
+    await api('/reset', { method: 'POST' });
+    state.visits = { us: {}, europe: {}, [CITY_REGION]: {} };
+    renderMap();
+    renderStats();
+    closeSettings();
+    toast('Clean slate. Go somewhere!');
+  } catch (err) {
+    console.error(err);
+    toast('Reset failed', true);
   }
 });
 
-// Handle sort option changes
-document.querySelectorAll('.sort-chip').forEach(chip => {
-  chip.addEventListener('click', (e) => {
-    // Update active state
-    document.querySelectorAll('.sort-chip').forEach(c => c.classList.remove('active'));
-    chip.classList.add('active');
+// ---------- boot ----------
 
-    // Re-render list with new sort order
-    renderStatesList(chip.dataset.sort);
-  });
-});
-
-// Tab switching
-document.querySelectorAll('.tab').forEach(tab => {
-  tab.addEventListener('click', async (e) => {
-    const region = tab.dataset.region;
-
-    // Don't reload if already on this region
-    if (region === currentRegion) return;
-
-    // Update active tab styling
-    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-    tab.classList.add('active');
-
-    // Load data for the region if not already loaded
-    const data = region === 'us' ? stateData : europeData;
-    if (Object.keys(data).length === 0) {
-      await loadData(region);
-    }
-
-    // Switch to the new region and reload map
-    loadMap(region);
-
-    // Close any open dropdowns/tooltips
-    dropdown.classList.remove('show');
-    tooltip.classList.remove('show');
-    currentState = null;
-  });
-});
-
-// Initialize app
 (async () => {
-  setLoading(true);
-  await loadSettings();
-  applyCustomNames();
-  applyCustomColors();
-
-  // Load data for both regions
-  await loadData('us');
-  await loadData('europe');
-
-  loadMap('us'); // Default to US
-  setLoading(false);
-
-  // Attach stat card click handlers after content is loaded
-  document.querySelectorAll('.stat-card.clickable').forEach(card => {
-    card.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const category = card.dataset.category;
-      showStatesList(category);
-    });
-  });
+  buildStats();
+  try {
+    await loadAll();
+  } catch (err) {
+    console.error(err);
+    toast('Couldn’t load your map', true);
+  }
+  render();
+  requestAnimationFrame(() => document.body.classList.remove('loading'));
 })();
