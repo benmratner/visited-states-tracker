@@ -24,7 +24,7 @@ const REGIONS = {
   europe: {
     paths: EUROPE_PATHS,
     names: EUROPE_NAMES,
-    viewBox: "-50 150 1000 620",
+    viewBox: "135 103 875 560",
     total: 44
   }
 };
@@ -327,6 +327,7 @@ function handleStateClick(e) {
   // Set the dropdown header to show the state/country name
   const names = getCurrentNames();
   dropdownHeader.textContent = names[currentState];
+  hideTooltip();
 
   dropdown.style.left = `${e.clientX}px`;
   dropdown.style.top = `${e.clientY}px`;
@@ -340,9 +341,17 @@ function handleStateHover(e) {
   tooltip.classList.add('show');
 }
 
-function handleStateLeave() {
+function hideTooltip() {
   tooltip.classList.remove('show');
 }
+
+function handleStateLeave() {
+  hideTooltip();
+}
+
+// mouseleave doesn't fire when the page scrolls or a modal covers the map,
+// which left the tooltip stuck on screen.
+window.addEventListener('scroll', hideTooltip, { passive: true });
 
 function handleStateMove(e) {
   tooltip.style.left = `${e.clientX + 15}px`;
@@ -572,57 +581,36 @@ function showStatesList(category) {
   const names = getCurrentNames();
   const regionName = currentRegion === 'us' ? 'States' : 'Countries';
 
-  // Determine which states/countries to show based on category
-  Object.keys(data).forEach(stateId => {
-    const status = data[stateId];
-    let visitType = null;
+  // Which statuses count toward each card, and the tag shown for each.
+  // Matches updateStats(): "both" includes states visited together.
+  const visitTypesByCategory = {
+    user1: { ben: 'Individual', both: 'Separately', together: 'Together' },
+    user2: { matt: 'Individual', both: 'Separately', together: 'Together' },
+    both: { both: 'Separately', together: 'Together' },
+    together: { together: null }
+  };
+  const visitTypes = visitTypesByCategory[category];
 
-    if (category === 'user1') {
-      if (status === 'ben') {
-        visitType = 'Individual';
-      } else if (status === 'both') {
-        visitType = 'Separately';
-      } else if (status === 'together') {
-        visitType = 'Together';
-      }
-    } else if (category === 'user2') {
-      if (status === 'matt') {
-        visitType = 'Individual';
-      } else if (status === 'both') {
-        visitType = 'Separately';
-      } else if (status === 'together') {
-        visitType = 'Together';
-      }
-    } else if (category === 'both' && status === 'both') {
-      visitType = null;
-    } else if (category === 'together' && status === 'together') {
-      visitType = null;
-    }
-
-    if (visitType !== null || (category === 'both' && status === 'both') || (category === 'together' && status === 'together')) {
-      visitedStates.push({
-        id: stateId,
-        name: names[stateId],
-        visitType
-      });
+  Object.entries(data).forEach(([stateId, status]) => {
+    if (status in visitTypes) {
+      visitedStates.push({ id: stateId, name: names[stateId], visitType: visitTypes[status] });
     }
   });
 
   currentVisitedStates = visitedStates;
 
-  // Set modal title
-  if (category === 'user1') {
-    statesListTitle.textContent = `${customNames.user1} - Visited ${regionName}`;
-  } else if (category === 'user2') {
-    statesListTitle.textContent = `${customNames.user2} - Visited ${regionName}`;
-  } else if (category === 'both') {
-    statesListTitle.textContent = `Both (Separately) - Visited ${regionName}`;
-  } else if (category === 'together') {
-    statesListTitle.textContent = `Together - Visited ${regionName}`;
-  }
+  const categoryLabels = {
+    user1: customNames.user1,
+    user2: customNames.user2,
+    both: 'Both of Us',
+    together: 'Together'
+  };
+  statesListTitle.textContent = `${categoryLabels[category]} - Visited ${regionName}`;
+  statesList.dataset.empty = `No ${regionName.toLowerCase()} visited yet`;
+  hideTooltip();
 
   // Show/hide sort controls based on category
-  if (category === 'user1' || category === 'user2') {
+  if (category !== 'together') {
     sortControls.classList.add('show');
     // Reset to alphabetical sort
     document.querySelectorAll('.sort-chip').forEach(chip => {

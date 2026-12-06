@@ -932,7 +932,7 @@ svg {
 }
 
 .states-list:empty::after {
-  content: 'No states visited yet';
+  content: attr(data-empty);
   display: block;
   text-align: center;
   color: var(--text-tertiary);
