@@ -19,13 +19,49 @@ const db = new Database(dbPath);
 console.log(`📊 Database location: ${dbPath}`);
 
 // Create tables if they don't exist
-db.exec(`
-  CREATE TABLE IF NOT EXISTS state_visits (
-    state_id TEXT PRIMARY KEY,
-    status TEXT NOT NULL,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  )
-`);
+// First check if we need to migrate old schema
+const tableInfo = db.prepare("PRAGMA table_info(state_visits)").all();
+const hasRegionColumn = tableInfo.some(col => col.name === 'region');
+
+if (!hasRegionColumn && tableInfo.length > 0) {
+  // Migration needed - old schema exists without region column
+  console.log('📦 Migrating database to support regions...');
+
+  // Create new table with region support
+  db.exec(`
+    CREATE TABLE state_visits_new (
+      region TEXT NOT NULL DEFAULT 'us',
+      state_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (region, state_id)
+    )
+  `);
+
+  // Copy existing data with 'us' as the default region
+  db.exec(`
+    INSERT INTO state_visits_new (region, state_id, status, updated_at)
+    SELECT 'us', state_id, status, updated_at
+    FROM state_visits
+  `);
+
+  // Drop old table and rename new one
+  db.exec('DROP TABLE state_visits');
+  db.exec('ALTER TABLE state_visits_new RENAME TO state_visits');
+
+  console.log('✅ Migration complete!');
+} else if (tableInfo.length === 0) {
+  // No table exists yet, create it with the new schema
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS state_visits (
+      region TEXT NOT NULL DEFAULT 'us',
+      state_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (region, state_id)
+    )
+  `);
+}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS settings (
@@ -45,14 +81,15 @@ app.use(express.static('public'));
 // Get all state data
 app.get('/api/states', (req, res) => {
   try {
-    const stmt = db.prepare('SELECT state_id, status FROM state_visits');
-    const rows = stmt.all();
-    
+    const region = req.query.region || 'us';
+    const stmt = db.prepare('SELECT state_id, status FROM state_visits WHERE region = ?');
+    const rows = stmt.all(region);
+
     const stateData = {};
     rows.forEach(row => {
       stateData[row.state_id] = row.status;
     });
-    
+
     res.json(stateData);
   } catch (error) {
     console.error('Error fetching states:', error);
@@ -64,22 +101,22 @@ app.get('/api/states', (req, res) => {
 app.post('/api/states/:stateId', (req, res) => {
   try {
     const { stateId } = req.params;
-    const { status } = req.body;
-    
+    const { status, region = 'us' } = req.body;
+
     if (!status) {
       return res.status(400).json({ error: 'Status is required' });
     }
-    
+
     const stmt = db.prepare(`
-      INSERT INTO state_visits (state_id, status, updated_at)
-      VALUES (?, ?, CURRENT_TIMESTAMP)
-      ON CONFLICT(state_id) DO UPDATE SET
+      INSERT INTO state_visits (region, state_id, status, updated_at)
+      VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(region, state_id) DO UPDATE SET
         status = excluded.status,
         updated_at = CURRENT_TIMESTAMP
     `);
-    
-    stmt.run(stateId, status);
-    res.json({ success: true, stateId, status });
+
+    stmt.run(region, stateId, status);
+    res.json({ success: true, region, stateId, status });
   } catch (error) {
     console.error('Error updating state:', error);
     res.status(500).json({ error: 'Failed to update state' });
@@ -90,11 +127,12 @@ app.post('/api/states/:stateId', (req, res) => {
 app.delete('/api/states/:stateId', (req, res) => {
   try {
     const { stateId } = req.params;
-    
-    const stmt = db.prepare('DELETE FROM state_visits WHERE state_id = ?');
-    stmt.run(stateId);
-    
-    res.json({ success: true, stateId });
+    const region = req.query.region || 'us';
+
+    const stmt = db.prepare('DELETE FROM state_visits WHERE region = ? AND state_id = ?');
+    stmt.run(region, stateId);
+
+    res.json({ success: true, region, stateId });
   } catch (error) {
     console.error('Error deleting state:', error);
     res.status(500).json({ error: 'Failed to delete state' });

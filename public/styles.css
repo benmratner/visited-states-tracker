@@ -241,6 +241,51 @@ h1 {
 }
 
 /* ==========================================
+   Region Tabs
+   ========================================== */
+
+.tabs-container {
+  display: flex;
+  gap: var(--spacing-xs);
+  margin-bottom: var(--spacing-lg);
+  background: var(--bg-secondary);
+  border: 1px solid rgba(44, 51, 51, 0.1);
+  border-radius: var(--radius-md);
+  padding: 6px;
+  width: fit-content;
+  box-shadow: var(--shadow-sm);
+}
+
+.tab {
+  font-family: var(--font-body);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all var(--transition-base);
+  letter-spacing: 0.01em;
+}
+
+.tab:hover {
+  color: var(--text-primary);
+  background: var(--color-sand);
+}
+
+.tab.active {
+  color: white;
+  background: var(--accent-primary);
+  box-shadow: 0 2px 8px rgba(199, 123, 88, 0.3);
+}
+
+.tab.active:hover {
+  background: var(--accent-primary);
+}
+
+/* ==========================================
    Section Headers
    ========================================== */
 

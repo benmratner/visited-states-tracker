@@ -74,6 +74,12 @@
 
     <!-- Main Content (hidden until loaded) -->
     <div id="mainContent" class="hidden">
+      <!-- Region Tabs -->
+      <div class="tabs-container">
+        <button class="tab active" data-region="us">United States</button>
+        <button class="tab" data-region="europe">Europe</button>
+      </div>
+
       <div class="map-container">
         <svg id="map" viewBox="0 0 959 593" xmlns="http://www.w3.org/2000/svg"></svg>
       </div>
@@ -216,6 +222,7 @@
   </div>
 
   <script src="./state_paths.js"></script>
+  <script src="./europe_paths.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

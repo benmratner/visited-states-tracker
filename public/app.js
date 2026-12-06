@@ -13,8 +13,36 @@ const STATE_NAMES = {
   'VA': 'Virginia', 'WA': 'Washington', 'WV': 'West Virginia', 'WI': 'Wisconsin', 'WY': 'Wyoming'
 };
 
+// Region configuration
+const REGIONS = {
+  us: {
+    paths: STATE_PATHS,
+    names: STATE_NAMES,
+    viewBox: "0 0 959 593",
+    total: 50
+  },
+  europe: {
+    paths: EUROPE_PATHS,
+    names: EUROPE_NAMES,
+    viewBox: "-50 150 1000 620",
+    total: 44
+  }
+};
+
+let currentRegion = 'us';
 let stateData = {};
+let europeData = {};
 let currentState = null;
+
+// Helper function to get current region's data
+function getCurrentData() {
+  return currentRegion === 'us' ? stateData : europeData;
+}
+
+// Helper function to get current region's names
+function getCurrentNames() {
+  return REGIONS[currentRegion].names;
+}
 
 const dropdown = document.getElementById('dropdown');
 const dropdownHeader = document.getElementById('dropdownHeader');
@@ -147,16 +175,27 @@ function showStatus(message, isError = false) {
 }
 
 // Load state data from API
-async function loadData() {
+async function loadData(region = 'us') {
   try {
-    const response = await fetch(`${API_URL}/states`);
+    const response = await fetch(`${API_URL}/states?region=${region}`);
     if (!response.ok) throw new Error('Failed to load data');
-    stateData = await response.json();
-    console.log('Loaded state data:', stateData);
+    const data = await response.json();
+
+    if (region === 'us') {
+      stateData = data;
+      console.log('Loaded US state data:', stateData);
+    } else {
+      europeData = data;
+      console.log('Loaded Europe data:', europeData);
+    }
   } catch (error) {
-    console.error('Error loading data:', error);
+    console.error(`Error loading ${region} data:`, error);
     showStatus('Failed to load data from server', true);
-    stateData = {};
+    if (region === 'us') {
+      stateData = {};
+    } else {
+      europeData = {};
+    }
   }
 }
 
@@ -201,10 +240,11 @@ async function saveSettings(key, value) {
 }
 
 // Save state data to API
-async function saveState(stateId, status) {
+async function saveState(stateId, status, region = null) {
+  const regionParam = region || currentRegion;
   try {
     if (status === 'none') {
-      const response = await fetch(`${API_URL}/states/${stateId}`, {
+      const response = await fetch(`${API_URL}/states/${stateId}?region=${regionParam}`, {
         method: 'DELETE'
       });
       if (!response.ok) throw new Error('Failed to delete state');
@@ -212,52 +252,64 @@ async function saveState(stateId, status) {
       const response = await fetch(`${API_URL}/states/${stateId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status })
+        body: JSON.stringify({ status, region: regionParam })
       });
       if (!response.ok) throw new Error('Failed to save state');
     }
-    console.log(`Saved ${stateId}: ${status}`);
+    console.log(`Saved ${stateId} (${regionParam}): ${status}`);
   } catch (error) {
     console.error('Error saving state:', error);
     showStatus('Failed to save changes', true);
   }
 }
 
-// Load SVG paths from the STATE_PATHS object
-function loadMap() {
+// Load SVG paths for the current region
+function loadMap(region = null) {
+  if (region) {
+    currentRegion = region;
+  }
+
+  const regionConfig = REGIONS[currentRegion];
+  const paths = regionConfig.paths;
+  const viewBox = regionConfig.viewBox;
+
   // Clear existing paths
   mapSvg.innerHTML = '';
-  
-  Object.keys(STATE_PATHS).forEach(stateId => {
-    const pathData = STATE_PATHS[stateId];
-    
+
+  // Update viewBox
+  mapSvg.setAttribute('viewBox', viewBox);
+
+  Object.keys(paths).forEach(stateId => {
+    const pathData = paths[stateId];
+
     // Skip placeholder entries
     if (pathData === 'PASTE_PATH_HERE') {
       return;
     }
-    
+
     const newPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     newPath.setAttribute('d', pathData);
     newPath.setAttribute('id', stateId);
     newPath.classList.add('state-path');
-    
+
     // Set initial color based on saved data
     updateStateColor(newPath, stateId);
-    
+
     // Add event listeners
     newPath.addEventListener('click', handleStateClick);
     newPath.addEventListener('mouseenter', handleStateHover);
     newPath.addEventListener('mouseleave', handleStateLeave);
     newPath.addEventListener('mousemove', handleStateMove);
-    
+
     mapSvg.appendChild(newPath);
   });
-  
+
   updateStats();
 }
 
 function updateStateColor(path, stateId) {
-  const status = stateData[stateId] || 'none';
+  const data = getCurrentData();
+  const status = data[stateId] || 'none';
   path.classList.remove('status-ben', 'status-matt', 'status-both', 'status-together');
   if (status !== 'none') {
     path.classList.add(`status-${status}`);
@@ -272,8 +324,9 @@ function handleStateClick(e) {
   e.stopPropagation();
   currentState = e.target.getAttribute('id');
 
-  // Set the dropdown header to show the state name
-  dropdownHeader.textContent = STATE_NAMES[currentState];
+  // Set the dropdown header to show the state/country name
+  const names = getCurrentNames();
+  dropdownHeader.textContent = names[currentState];
 
   dropdown.style.left = `${e.clientX}px`;
   dropdown.style.top = `${e.clientY}px`;
@@ -282,7 +335,8 @@ function handleStateClick(e) {
 
 function handleStateHover(e) {
   const stateId = e.target.getAttribute('id');
-  tooltip.textContent = STATE_NAMES[stateId];
+  const names = getCurrentNames();
+  tooltip.textContent = names[stateId];
   tooltip.classList.add('show');
 }
 
@@ -300,18 +354,19 @@ dropdown.addEventListener('click', async (e) => {
   const item = e.target.closest('.dropdown-item');
   if (item && currentState) {
     const status = item.dataset.status;
-    
+    const data = getCurrentData();
+
     if (status === 'none') {
-      delete stateData[currentState];
+      delete data[currentState];
     } else {
-      stateData[currentState] = status;
+      data[currentState] = status;
     }
-    
+
     const path = document.getElementById(currentState);
     updateStateColor(path, currentState);
     updateStats();
     await saveState(currentState, status);
-    
+
     dropdown.classList.remove('show');
     currentState = null;
   }
@@ -407,6 +462,7 @@ confirmResetBtn.addEventListener('click', async () => {
     if (!response.ok) throw new Error('Reset failed');
 
     stateData = {};
+    europeData = {};
     loadMap();
     modalOverlay.classList.remove('show');
     showStatus('All data has been reset');
@@ -470,6 +526,9 @@ saveColorsBtn.addEventListener('click', async () => {
 });
 
 function updateStats() {
+  const data = getCurrentData();
+  const total = REGIONS[currentRegion].total;
+
   const counts = {
     ben: 0,
     matt: 0,
@@ -477,7 +536,7 @@ function updateStats() {
     together: 0
   };
 
-  Object.values(stateData).forEach(status => {
+  Object.values(data).forEach(status => {
     if (status === 'ben') {
       counts.ben++;
     } else if (status === 'matt') {
@@ -495,29 +554,27 @@ function updateStats() {
   });
 
   // Update display
-  document.getElementById('count-ben').textContent = counts.ben;
-  document.getElementById('count-matt').textContent = counts.matt;
-  document.getElementById('count-both').textContent = counts.both;
-  document.getElementById('count-together').textContent = counts.together;
-
-  document.getElementById('percent-ben').textContent = 
-    `${counts.ben}/50 (${Math.round(counts.ben / 50 * 100)}%)`;
-  document.getElementById('percent-matt').textContent = 
-    `${counts.matt}/50 (${Math.round(counts.matt / 50 * 100)}%)`;
-  document.getElementById('percent-both').textContent = 
-    `${counts.both}/50 (${Math.round(counts.both / 50 * 100)}%)`;
-  document.getElementById('percent-together').textContent = 
-    `${counts.together}/50 (${Math.round(counts.together / 50 * 100)}%)`;
+  document.getElementById('percent-ben').textContent =
+    `${counts.ben}/${total} (${Math.round(counts.ben / total * 100)}%)`;
+  document.getElementById('percent-matt').textContent =
+    `${counts.matt}/${total} (${Math.round(counts.matt / total * 100)}%)`;
+  document.getElementById('percent-both').textContent =
+    `${counts.both}/${total} (${Math.round(counts.both / total * 100)}%)`;
+  document.getElementById('percent-together').textContent =
+    `${counts.together}/${total} (${Math.round(counts.together / total * 100)}%)`;
 }
 
 // Show states list modal
 function showStatesList(category) {
   currentModalCategory = category;
   const visitedStates = [];
+  const data = getCurrentData();
+  const names = getCurrentNames();
+  const regionName = currentRegion === 'us' ? 'States' : 'Countries';
 
-  // Determine which states to show based on category
-  Object.keys(stateData).forEach(stateId => {
-    const status = stateData[stateId];
+  // Determine which states/countries to show based on category
+  Object.keys(data).forEach(stateId => {
+    const status = data[stateId];
     let visitType = null;
 
     if (category === 'user1') {
@@ -545,7 +602,7 @@ function showStatesList(category) {
     if (visitType !== null || (category === 'both' && status === 'both') || (category === 'together' && status === 'together')) {
       visitedStates.push({
         id: stateId,
-        name: STATE_NAMES[stateId],
+        name: names[stateId],
         visitType
       });
     }
@@ -555,13 +612,13 @@ function showStatesList(category) {
 
   // Set modal title
   if (category === 'user1') {
-    statesListTitle.textContent = `${customNames.user1} - Visited States`;
+    statesListTitle.textContent = `${customNames.user1} - Visited ${regionName}`;
   } else if (category === 'user2') {
-    statesListTitle.textContent = `${customNames.user2} - Visited States`;
+    statesListTitle.textContent = `${customNames.user2} - Visited ${regionName}`;
   } else if (category === 'both') {
-    statesListTitle.textContent = 'Both (Separately) - Visited States';
+    statesListTitle.textContent = `Both (Separately) - Visited ${regionName}`;
   } else if (category === 'together') {
-    statesListTitle.textContent = 'Together - Visited States';
+    statesListTitle.textContent = `Together - Visited ${regionName}`;
   }
 
   // Show/hide sort controls based on category
@@ -654,14 +711,46 @@ document.querySelectorAll('.sort-chip').forEach(chip => {
   });
 });
 
+// Tab switching
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', async (e) => {
+    const region = tab.dataset.region;
+
+    // Don't reload if already on this region
+    if (region === currentRegion) return;
+
+    // Update active tab styling
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+
+    // Load data for the region if not already loaded
+    const data = region === 'us' ? stateData : europeData;
+    if (Object.keys(data).length === 0) {
+      await loadData(region);
+    }
+
+    // Switch to the new region and reload map
+    loadMap(region);
+
+    // Close any open dropdowns/tooltips
+    dropdown.classList.remove('show');
+    tooltip.classList.remove('show');
+    currentState = null;
+  });
+});
+
 // Initialize app
 (async () => {
   setLoading(true);
   await loadSettings();
   applyCustomNames();
   applyCustomColors();
-  await loadData();
-  loadMap();
+
+  // Load data for both regions
+  await loadData('us');
+  await loadData('europe');
+
+  loadMap('us'); // Default to US
   setLoading(false);
 
   // Attach stat card click handlers after content is loaded
