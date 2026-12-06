@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=22">
+  <link rel="stylesheet" href="./styles.css?v=24">
   <script>
     // Apply a saved light/dark choice before first paint; otherwise follow the device.
     (function () {
@@ -62,16 +62,27 @@
 
     <section class="visited-cities" id="visitedCities">
       <div class="vc-head">
-        <h2>Cities we've been</h2>
-        <span class="vc-total" id="vcTotal"></span>
+        <div>
+          <h2 id="vcTitle">Cities we've been together</h2>
+          <span class="vc-total" id="vcTotal"></span>
+        </div>
+        <button class="vc-toggle on" id="vcFilter">Filter by visited together <span class="switch"></span></button>
       </div>
-      <div class="vc-section">
+      <div class="chips vc-sort" id="vcSort">
+        <button class="chip active" data-sort="default">Default</button>
+        <button class="chip" data-sort="date">Chronological</button>
+      </div>
+      <div class="vc-section" id="vcCapitalsSection">
         <h3>State capitals <span id="vcCapitalsCount"></span></h3>
         <ul class="vc-grid" id="vcCapitals"></ul>
       </div>
-      <div class="vc-section">
+      <div class="vc-section" id="vcOtherSection">
         <h3>Other cities <span id="vcOtherCount"></span></h3>
         <ul class="vc-grid" id="vcOther"></ul>
+      </div>
+      <div class="vc-section" id="vcDateSection">
+        <h3>Earliest first <span id="vcDateCount"></span></h3>
+        <ul class="vc-grid" id="vcByDate"></ul>
       </div>
     </section>
   </main>
@@ -158,6 +169,6 @@
   <script src="./state_paths.js"></script>
   <script src="./europe_paths.js"></script>
   <script src="./cities.js?v=2"></script>
-  <script src="./app.js?v=23"></script>
+  <script src="./app.js?v=25"></script>
 </body>
 </html>

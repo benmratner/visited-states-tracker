@@ -73,6 +73,8 @@ const state = {
   names: { ...DEFAULT_NAMES },
   colors: { ...DEFAULT_COLORS },
   showCities: localStorage.getItem('showCities') !== 'off',
+  cityListTogetherOnly: true, // cities list filter; deliberately not saved, resets on reload
+  cityListSort: 'default',     // 'default' (A–Z by section) | 'date'; only offered while filtered, not saved
   pickerFor: null,          // { layer: 'places' | 'cities', id, x, y }
   drawerCategory: null,
   drawerLayer: 'places',
@@ -373,17 +375,56 @@ function renderCityList() {
   if (!hasCities()) return;
 
   const data = state.visits[CITY_REGION];
-  const visited = US_CITIES.filter((c) => data[c.id]).sort((a, b) => a.name.localeCompare(b.name));
-  const capitals = visited.filter((c) => c.capital);
-  const others = visited.filter((c) => !c.capital);
-  const capitalTotal = US_CITIES.filter((c) => c.capital).length;
+  const filtered = state.cityListTogetherOnly;
+  // Filtered: only cities marked together. Unfiltered: every city, visited or not.
+  const counts = (c) => (filtered ? data[c.id] === 'together' : Boolean(data[c.id]));
+  const shown = US_CITIES.filter((c) => !filtered || counts(c)).sort((a, b) => a.name.localeCompare(b.name));
+  const capitals = shown.filter((c) => c.capital);
+  const others = shown.filter((c) => !c.capital);
+  const allCapitals = US_CITIES.filter((c) => c.capital);
+  const allOthers = US_CITIES.filter((c) => !c.capital);
+  const tally = (list) => list.filter(counts).length;
+  const word = filtered ? 'together' : 'visited';
 
-  $('vcTotal').textContent = `${visited.length} of ${US_CITIES.length}`;
-  $('vcCapitalsCount').textContent = `${capitals.length} of ${capitalTotal}`;
-  $('vcOtherCount').textContent = `${others.length} of ${US_CITIES.length - capitalTotal}`;
-  fillCityGrid($('vcCapitals'), capitals, 'No capitals yet');
-  fillCityGrid($('vcOther'), others, 'None yet. Mark a city dot on the map!');
+  // Date sort only exists while filtered to together cities.
+  const byDate = filtered && state.cityListSort === 'date';
+  $('vcFilter').classList.toggle('on', filtered);
+  $('vcSort').classList.toggle('hidden', !filtered);
+  $('vcSort').querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.dataset.sort === (byDate ? 'date' : 'default')));
+  $('vcCapitalsSection').hidden = byDate;
+  $('vcOtherSection').hidden = byDate;
+  $('vcDateSection').hidden = !byDate;
+  if (byDate) {
+    // One chronological list across both sections: earliest first, undated last, ties A–Z.
+    const dates = state.dates[CITY_REGION];
+    const sorted = [...shown].sort((a, b) => {
+      const da = dates[a.id] || '', db = dates[b.id] || '';
+      if (da && !db) return -1;
+      if (db && !da) return 1;
+      return da.localeCompare(db) || a.name.localeCompare(b.name);
+    });
+    const undated = sorted.filter((c) => !dates[c.id]).length;
+    $('vcDateCount').textContent = undated ? `${undated} without a date at the end` : '';
+    fillCityGrid($('vcByDate'), sorted, 'None together yet. Mark a city dot on the map!');
+  }
+  $('vcTitle').textContent = filtered ? "Cities we've been together" : 'All cities';
+  $('vcTotal').textContent = `${tally(US_CITIES)} of ${US_CITIES.length} ${word}`;
+  $('vcCapitalsCount').textContent = `${tally(allCapitals)} of ${allCapitals.length} ${word}`;
+  $('vcOtherCount').textContent = `${tally(allOthers)} of ${allOthers.length} ${word}`;
+  fillCityGrid($('vcCapitals'), capitals, 'No capitals together yet');
+  fillCityGrid($('vcOther'), others, 'None together yet. Mark a city dot on the map!');
 }
+
+$('vcFilter').addEventListener('click', () => {
+  state.cityListTogetherOnly = !state.cityListTogetherOnly;
+  renderCityList();
+});
+$('vcSort').addEventListener('click', (e) => {
+  const chip = e.target.closest('.chip');
+  if (!chip) return;
+  state.cityListSort = chip.dataset.sort;
+  renderCityList();
+});
 
 function fillCityGrid(list, cities, emptyText) {
   list.innerHTML = '';
@@ -399,8 +440,8 @@ function fillCityGrid(list, cities, emptyText) {
     const status = data[city.id];
     const li = document.createElement('li');
     const item = document.createElement('button');
-    item.className = 'vc-item';
-    item.style.setProperty('--c', `var(--c-${status})`);
+    item.className = 'vc-item' + (status ? '' : ' unvisited');
+    item.style.setProperty('--c', status ? `var(--c-${status})` : 'var(--land)');
     item.style.animationDelay = `${Math.min(i, 20) * 20}ms`;
     const name = document.createElement('span');
     name.className = 'vc-name';
@@ -410,7 +451,7 @@ function fillCityGrid(list, cities, emptyText) {
     st.textContent = city.state;
     const label = document.createElement('span');
     label.className = 'vc-status';
-    label.textContent = statusWithDate(CITY_REGION, city.id);
+    label.textContent = statusWithDate(CITY_REGION, city.id) || 'Not yet';
     const marker = document.createElement('span');
     marker.className = 'dot';
     const text = document.createElement('span');

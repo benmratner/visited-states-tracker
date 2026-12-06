@@ -984,3 +984,26 @@ h1 .amp {
 }
 .place-list .place-date { margin-left: auto; }
 .place-list .tag + .place-date { margin-left: 8px; }
+
+/* Cities list filter toggle + unvisited tiles */
+.vc-head { align-items: center; }
+.vc-head > div { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.vc-toggle {
+  display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+  padding: 6px 8px 6px 14px; border-radius: 999px;
+  background: var(--paper); border: 1.5px solid var(--line);
+  font-size: 13px; font-weight: 700; color: var(--ink-soft);
+}
+.vc-toggle.on { color: var(--ink); }
+.vc-toggle.on .switch { background: var(--c-together); }
+.vc-toggle.on .switch::after { transform: translateX(16px); }
+.vc-item.unvisited { background: var(--card); border-style: dashed; border-color: var(--line); }
+.vc-item.unvisited .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-soft); }
+.vc-item.unvisited .vc-name { color: var(--ink-soft); font-weight: 500; }
+
+@media (max-width: 600px) {
+  .vc-head { flex-direction: column; align-items: flex-start; }
+}
+
+.vc-sort { margin: 14px 0 -4px; }
+.vc-section[hidden] { display: none; }
