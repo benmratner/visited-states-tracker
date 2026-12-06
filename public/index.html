@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20">
+  <link rel="stylesheet" href="./styles.css?v=22">
   <script>
     // Apply a saved light/dark choice before first paint; otherwise follow the device.
     (function () {
@@ -82,6 +82,13 @@
     <div class="picker-sub" id="pickerSub"></div>
     <div class="picker-options" id="pickerOptions"></div>
     <div class="cascade-hint" id="cascadeHint"></div>
+    <div class="picker-date" id="pickerDate">
+      <div class="picker-date-label" id="pickerDateLabel">📅 When did you cross it off together?</div>
+      <div class="picker-date-row">
+        <select id="dateMonth"></select>
+        <select id="dateYear"></select>
+      </div>
+    </div>
   </div>
 
   <div class="tooltip" id="tooltip"></div>
@@ -103,6 +110,7 @@
     <div class="chips" id="sortChips">
       <button class="chip active" data-sort="name">A–Z</button>
       <button class="chip" data-sort="type">By visit type</button>
+      <button class="chip" data-sort="date">Newest first</button>
     </div>
     <ul class="place-list" id="placeList"></ul>
   </aside>
@@ -150,6 +158,6 @@
   <script src="./state_paths.js"></script>
   <script src="./europe_paths.js"></script>
   <script src="./cities.js?v=2"></script>
-  <script src="./app.js?v=20"></script>
+  <script src="./app.js?v=23"></script>
 </body>
 </html>

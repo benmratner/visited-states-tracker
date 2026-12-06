@@ -68,6 +68,8 @@ function mergeStatus(stateStatus, cityStatus) {
 const state = {
   region: 'us',
   visits: { us: {}, europe: {}, [CITY_REGION]: {} },
+  dates: { us: {}, europe: {}, [CITY_REGION]: {} }, // together dates: 'YYYY-MM' | 'YYYY'
+  datesSupported: true, // false until the server has been restarted with date support
   names: { ...DEFAULT_NAMES },
   colors: { ...DEFAULT_COLORS },
   showCities: localStorage.getItem('showCities') !== 'off',
@@ -115,6 +117,26 @@ function statusLabel(status) {
     both: 'Both, separately',
     together: 'Together'
   }[status];
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatDate(value) {
+  if (!value) return '';
+  const [year, month] = value.split('-');
+  return month ? `${MONTHS[Number(month) - 1]} ${year}` : year;
+}
+
+function togetherDate(regionKey, id) {
+  return state.visits[regionKey][id] === 'together' ? state.dates[regionKey][id] || null : null;
+}
+
+// "Together · Mar 2024" when a date is known
+function statusWithDate(regionKey, id) {
+  const status = state.visits[regionKey][id];
+  if (!status) return '';
+  const date = togetherDate(regionKey, id);
+  return date ? `${statusLabel(status)} · ${formatDate(date)}` : statusLabel(status);
 }
 
 function categoryCount(category, data = visits()) {
@@ -203,17 +225,30 @@ async function loadAll() {
     api('/settings'), api('/states?region=us'), api('/states?region=europe'), api(`/states?region=${CITY_REGION}`)
   ]);
   state.visits = { us, europe, [CITY_REGION]: cities };
+  try {
+    const [usDates, europeDates, cityDates] = await Promise.all([
+      api('/dates?region=us'), api('/dates?region=europe'), api(`/dates?region=${CITY_REGION}`)
+    ]);
+    state.dates = { us: usDates, europe: europeDates, [CITY_REGION]: cityDates };
+  } catch (err) {
+    // Older server without date support: hide the date picker until it's restarted.
+    console.warn('Together dates unavailable', err);
+    state.datesSupported = false;
+  }
   if (settings.names) state.names = settings.names;
   if (settings.colors && !colorsEqual(settings.colors, V1_DEFAULT_COLORS)) {
     state.colors = { ...DEFAULT_COLORS, ...settings.colors };
   }
 }
 
-function persistStatus(regionKey, id, status) {
+// date: undefined leaves the saved date alone, null clears it, 'YYYY-MM' / 'YYYY' sets it
+function persistStatus(regionKey, id, status, date) {
   if (status === 'none') {
     return api(`/states/${id}?region=${regionKey}`, { method: 'DELETE' });
   }
-  return api(`/states/${id}`, { method: 'POST', body: JSON.stringify({ status, region: regionKey }) });
+  const body = { status, region: regionKey };
+  if (date !== undefined) body.date = date;
+  return api(`/states/${id}`, { method: 'POST', body: JSON.stringify(body) });
 }
 
 // ---------- rendering ----------
@@ -375,7 +410,7 @@ function fillCityGrid(list, cities, emptyText) {
     st.textContent = city.state;
     const label = document.createElement('span');
     label.className = 'vc-status';
-    label.textContent = statusLabel(status);
+    label.textContent = statusWithDate(CITY_REGION, city.id);
     const marker = document.createElement('span');
     marker.className = 'dot';
     const text = document.createElement('span');
@@ -408,7 +443,7 @@ function showTooltip(name, status) {
   n.textContent = name;
   const tip = document.createElement('span');
   tip.className = 'tip-status';
-  tip.textContent = status && status !== 'none' ? statusLabel(status) : '';
+  tip.textContent = status || '';
   el.tooltip.append(n, tip);
   el.tooltip.classList.add('show');
 }
@@ -429,7 +464,7 @@ el.paths.addEventListener('pointerover', (e) => {
   if (!path) return;
   el.outline.setAttribute('d', path.getAttribute('d'));
   el.outline.classList.add('show');
-  if (e.pointerType === 'mouse') showTooltip(region().names[path.dataset.id], path.dataset.status);
+  if (e.pointerType === 'mouse') showTooltip(region().names[path.dataset.id], statusWithDate(state.region, path.dataset.id));
 });
 
 el.paths.addEventListener('pointerout', (e) => {
@@ -450,7 +485,7 @@ el.cities.addEventListener('pointerover', (e) => {
   if (!g) return;
   el.outline.classList.remove('show');
   const city = CITY_BY_ID[g.dataset.id];
-  if (e.pointerType === 'mouse') showTooltip(`${city.name}, ${city.state}`, g.dataset.status);
+  if (e.pointerType === 'mouse') showTooltip(`${city.name}, ${city.state}`, statusWithDate(CITY_REGION, city.id));
 });
 
 el.cities.addEventListener('pointerout', (e) => {
@@ -477,7 +512,7 @@ el.layerSwitch.addEventListener('click', () => {
 
 // ---------- picker ----------
 
-function openPicker(target, x, y) {
+function openPicker(target, x, y, prompt = false) {
   state.pickerFor = { ...target, x, y };
   const { layer, id } = target;
   const current = layerData(layer)[id] || 'none';
@@ -511,6 +546,7 @@ function openPicker(target, x, y) {
     el.pickerOptions.appendChild(option);
   });
   renderCascadeHint(city, current);
+  renderDatePicker(layer, id, current, prompt);
 
   // Keep it on screen.
   el.picker.classList.add('show');
@@ -519,6 +555,92 @@ function openPicker(target, x, y) {
   const top = Math.min(y + 8, window.innerHeight - height - 12);
   el.picker.style.left = `${Math.max(12, left)}px`;
   el.picker.style.top = `${Math.max(12, top)}px`;
+}
+
+// Month/year picker, shown for places marked together.
+function renderDatePicker(layer, id, current, prompt) {
+  const box = $('pickerDate');
+  const show = state.datesSupported && current === 'together';
+  box.classList.toggle('show', show);
+  box.classList.toggle('prompt', show && prompt);
+  if (!show) return;
+
+  const saved = togetherDate(layerRegionKey(layer), id) || '';
+  const [year = '', month = ''] = saved.split('-');
+  $('pickerDateLabel').textContent = prompt ? '📅 When did you cross it off together?' : '📅 Crossed off together';
+
+  const monthSelect = $('dateMonth');
+  monthSelect.innerHTML = '<option value="">Month</option>' +
+    MONTHS.map((m, i) => `<option value="${String(i + 1).padStart(2, '0')}">${m}</option>`).join('');
+  monthSelect.value = month;
+
+  const yearSelect = $('dateYear');
+  const thisYear = new Date().getFullYear();
+  let options = '<option value="">Year</option>';
+  const firstYear = Math.min(2021, Number(year) || 2021); // keep an older saved year selectable
+  for (let y = thisYear; y >= firstYear; y--) options += `<option value="${y}">${y}</option>`;
+  yearSelect.innerHTML = options;
+  yearSelect.value = year;
+}
+
+function onDateChange() {
+  if (!state.pickerFor) return;
+  const { layer, id } = state.pickerFor;
+  const year = $('dateYear').value;
+  const month = $('dateMonth').value;
+  if (!year && month) return; // wait for a year
+  saveDate(layerRegionKey(layer), id, year ? (month ? `${year}-${month}` : year) : null);
+}
+$('dateMonth').addEventListener('change', onDateChange);
+$('dateYear').addEventListener('change', onDateChange);
+
+// States whose Together status came from marking one of their cities: { stateId: cityId }.
+// That city's date becomes the state's date. Dates never flow from a state to its cities.
+const dateSourceCity = {};
+
+// Which state (if any) should take this city's date along with it.
+function stateInheritingDate(cityId, previousCityDate) {
+  const city = CITY_BY_ID[cityId];
+  if (!city || city.state === 'DC' || state.visits.us[city.state] !== 'together') return null;
+  const stateDate = state.dates.us[city.state] || null;
+  const firstCity = dateSourceCity[city.state] === cityId && !stateDate;
+  // Already inherited from this city earlier (dates still match): keep following it.
+  const stillInherited = previousCityDate && stateDate === previousCityDate;
+  return firstCity || stillInherited ? city.state : null;
+}
+
+async function saveDate(regionKey, id, date) {
+  const previous = state.dates[regionKey][id] || null;
+  if (previous === date) return;
+  const stateId = regionKey === CITY_REGION ? stateInheritingDate(id, previous) : null;
+  const statePrevious = stateId ? state.dates.us[stateId] || null : null;
+
+  setLocalDate(regionKey, id, date);
+  if (stateId) setLocalDate('us', stateId, date);
+  try {
+    await Promise.all([
+      persistStatus(regionKey, id, 'together', date),
+      stateId ? persistStatus('us', stateId, 'together', date) : null
+    ]);
+    if (date) {
+      const name = displayName(regionKey === CITY_REGION ? 'cities' : 'places', id);
+      toast(`📅 ${name}${stateId ? ` and ${STATE_NAMES[stateId]}` : ''}: ${formatDate(date)}`);
+    }
+  } catch (err) {
+    console.error(err);
+    setLocalDate(regionKey, id, previous);
+    if (stateId) setLocalDate('us', stateId, statePrevious);
+    persistStatus(regionKey, id, 'together', previous).catch(() => {});
+    if (stateId) persistStatus('us', stateId, 'together', statePrevious).catch(() => {});
+    toast("Couldn't save the date, try again", true);
+  }
+}
+
+function setLocalDate(regionKey, id, date) {
+  if (date) state.dates[regionKey][id] = date;
+  else delete state.dates[regionKey][id];
+  renderStats();
+  if (state.drawerCategory) renderDrawerList();
 }
 
 // Live preview, under the options, of what happens to the city's state.
@@ -546,8 +668,13 @@ function closePicker() {
 function choose(status) {
   if (!state.pickerFor) return;
   const { layer, id, x, y } = state.pickerFor;
+  const wasTogether = layerData(layer)[id] === 'together';
   closePicker();
   setStatus(layer, id, status, x, y);
+  // Just marked together: keep the picker open so the month/year can be added.
+  if (status === 'together' && !wasTogether && state.datesSupported) {
+    openPicker({ layer, id }, x, y, true);
+  }
 }
 
 async function setStatus(layer, id, status, x, y) {
@@ -561,10 +688,15 @@ async function setStatus(layer, id, status, x, y) {
   const statePrevious = stateId ? state.visits.us[stateId] || 'none' : null;
   const stateNext = stateId ? mergeStatus(statePrevious, status) : null;
   const cascades = stateId && stateNext !== statePrevious;
+  // This city is what made its state Together, so the state will take this city's date.
+  if (cascades && stateNext === 'together' && !state.dates.us[stateId]) dateSourceCity[stateId] = id;
 
   const placesData = state.visits[state.region];
   const togetherBefore = categoryCount('together', placesData);
+  const previousDate = state.dates[regionKey][id] || null;
 
+  // The server drops the date when a place stops being together; mirror that.
+  if (status !== 'together') delete state.dates[regionKey][id];
   applyStatus(regionKey, id, status);
   if (cascades) applyStatus('us', stateId, stateNext);
 
@@ -591,9 +723,10 @@ async function setStatus(layer, id, status, x, y) {
   } catch (err) {
     console.error(err);
     // Put both back, and make sure the server matches what's on screen.
+    if (previousDate) state.dates[regionKey][id] = previousDate;
     applyStatus(regionKey, id, previous);
     if (cascades) applyStatus('us', stateId, statePrevious);
-    persistStatus(regionKey, id, previous).catch(() => {});
+    persistStatus(regionKey, id, previous, previous === 'together' ? previousDate : undefined).catch(() => {});
     if (cascades) persistStatus('us', stateId, statePrevious).catch(() => {});
     toast("Couldn't save that, try again", true);
   }
@@ -641,7 +774,8 @@ document.addEventListener('keydown', (e) => {
     el.results.classList.remove('show');
     return;
   }
-  if (state.pickerFor && /^[0-4]$/.test(e.key) && document.activeElement !== el.search) {
+  const typing = document.activeElement === el.search || document.activeElement.tagName === 'SELECT';
+  if (state.pickerFor && /^[0-4]$/.test(e.key) && !typing) {
     choose(STATUSES[Number(e.key)]);
   }
 });
@@ -765,15 +899,20 @@ function renderDrawerList() {
 
   el.layerTabs.classList.toggle('hidden', !hasCities());
   el.layerTabs.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.dataset.layer === layer));
-  el.sortChips.classList.toggle('hidden', category === 'together');
+  // Sort options: visit type doesn't apply to the together list; date sort needs date support.
+  el.sortChips.querySelector('[data-sort="type"]').hidden = category === 'together';
+  el.sortChips.querySelector('[data-sort="date"]').hidden = !state.datesSupported;
+  el.sortChips.classList.toggle('hidden', category === 'together' && !state.datesSupported);
   el.sortChips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.dataset.sort === state.sort));
 
   const typeOrder = { Solo: 0, Separately: 1, Together: 2 };
   const items = Object.entries(data)
     .filter(([id, status]) => status in includes && (layer === 'cities' ? CITY_BY_ID[id] : names[id]))
-    .map(([id, status]) => ({ id, name: displayName(layer, id), tag: includes[status] }))
+    .map(([id, status]) => ({ id, name: displayName(layer, id), tag: includes[status], date: togetherDate(layerRegionKey(layer), id) }))
     .sort((a, b) =>
-      (state.sort === 'type' ? typeOrder[a.tag] - typeOrder[b.tag] : 0) || a.name.localeCompare(b.name));
+      (state.sort === 'type' ? typeOrder[a.tag] - typeOrder[b.tag] : 0) ||
+      (state.sort === 'date' ? (b.date || '').localeCompare(a.date || '') : 0) ||
+      a.name.localeCompare(b.name));
 
   el.placeList.innerHTML = '';
   if (!items.length) {
@@ -809,6 +948,12 @@ function renderDrawerList() {
       tag.style.setProperty('--c', `var(--c-${tagColor})`);
       tag.textContent = item.tag;
       li.appendChild(tag);
+    }
+    if (item.date) {
+      const date = document.createElement('span');
+      date.className = 'place-date';
+      date.textContent = formatDate(item.date);
+      li.appendChild(date);
     }
     el.placeList.appendChild(li);
   });
@@ -954,6 +1099,7 @@ resetBtn.addEventListener('click', async () => {
   try {
     await api('/reset', { method: 'POST' });
     state.visits = { us: {}, europe: {}, [CITY_REGION]: {} };
+    state.dates = { us: {}, europe: {}, [CITY_REGION]: {} };
     renderMap();
     renderStats();
     closeSettings();

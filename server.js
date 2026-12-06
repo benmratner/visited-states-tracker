@@ -63,6 +63,12 @@ if (!hasRegionColumn && tableInfo.length > 0) {
   `);
 }
 
+// Month/year a place was crossed off together ('YYYY-MM', or 'YYYY' if the month is unknown)
+if (!db.prepare('PRAGMA table_info(state_visits)').all().some(col => col.name === 'together_date')) {
+  db.exec('ALTER TABLE state_visits ADD COLUMN together_date TEXT');
+  console.log('📅 Added together_date column');
+}
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -97,25 +103,53 @@ app.get('/api/states', (req, res) => {
   }
 });
 
+// Get together dates for a region: { id: 'YYYY-MM' | 'YYYY' }
+app.get('/api/dates', (req, res) => {
+  try {
+    const region = req.query.region || 'us';
+    const rows = db.prepare(
+      'SELECT state_id, together_date FROM state_visits WHERE region = ? AND together_date IS NOT NULL'
+    ).all(region);
+    const dates = {};
+    rows.forEach(row => { dates[row.state_id] = row.together_date; });
+    res.json(dates);
+  } catch (error) {
+    console.error('Error fetching dates:', error);
+    res.status(500).json({ error: 'Failed to fetch dates' });
+  }
+});
+
 // Update a single state
+// Optional body.date: 'YYYY-MM' | 'YYYY' sets it, null clears it, omitted keeps it.
+// Dates only exist for 'together'; any other status clears the date.
 app.post('/api/states/:stateId', (req, res) => {
   try {
     const { stateId } = req.params;
     const { status, region = 'us' } = req.body;
+    const hasDate = Object.prototype.hasOwnProperty.call(req.body, 'date');
+    const date = hasDate ? req.body.date : undefined;
 
     if (!status) {
       return res.status(400).json({ error: 'Status is required' });
     }
+    if (hasDate && date !== null && !/^\d{4}(-(0[1-9]|1[0-2]))?$/.test(date)) {
+      return res.status(400).json({ error: 'Date must be YYYY-MM or YYYY' });
+    }
 
     const stmt = db.prepare(`
-      INSERT INTO state_visits (region, state_id, status, updated_at)
-      VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+      INSERT INTO state_visits (region, state_id, status, together_date, updated_at)
+      VALUES (@region, @stateId, @status, CASE WHEN @status = 'together' THEN @date END, CURRENT_TIMESTAMP)
       ON CONFLICT(region, state_id) DO UPDATE SET
         status = excluded.status,
+        together_date = CASE
+          WHEN excluded.status != 'together' THEN NULL
+          WHEN @hasDate THEN @date
+          ELSE state_visits.together_date
+        END,
         updated_at = CURRENT_TIMESTAMP
     `);
 
-    stmt.run(region, stateId, status);
+    stmt.run({ region, stateId, status, date: date ?? null, hasDate: hasDate ? 1 : 0 });
     res.json({ success: true, region, stateId, status });
   } catch (error) {
     console.error('Error updating state:', error);
