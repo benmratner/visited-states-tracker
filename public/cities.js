@@ -62,6 +62,7 @@ const US_CITIES = [
   { id: 'montgomery-al', name: 'Montgomery', state: 'AL', x: 660.7, y: 416.8, capital: true },
   { id: 'montpelier-vt', name: 'Montpelier', state: 'VT', x: 845.2, y: 117.1, capital: true },
   { id: 'nashville-tn', name: 'Nashville', state: 'TN', x: 644.1, y: 334.3, capital: true },
+  { id: 'new-orleans-la', name: 'New Orleans', state: 'LA', x: 595, y: 476 },
   { id: 'new-york-ny', name: 'New York', state: 'NY', x: 846, y: 199.1 },
   { id: 'newport-ri', name: 'Newport', state: 'RI', x: 880.2, y: 172 },
   { id: 'oklahoma-city-ok', name: 'Oklahoma City', state: 'OK', x: 457, y: 358.5, capital: true },
