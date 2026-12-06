@@ -90,6 +90,7 @@ const US_CITIES = [
   { id: 'san-francisco-ca', name: 'San Francisco', state: 'CA', x: 39.4, y: 247.6 },
   { id: 'san-jose-ca', name: 'San Jose', state: 'CA', x: 46.4, y: 260.5 },
   { id: 'santa-fe-nm', name: 'Santa Fe', state: 'NM', x: 309.8, y: 345.6, capital: true },
+  { id: 'saratoga-springs-ny', name: 'Saratoga Springs', state: 'NY', x: 832.6, y: 146 },
   { id: 'savannah-ga', name: 'Savannah', state: 'GA', x: 754.7, y: 411.8 },
   { id: 'seattle-wa', name: 'Seattle', state: 'WA', x: 100.2, y: 39.1 },
   { id: 'springfield-il', name: 'Springfield', state: 'IL', x: 589.3, y: 258.9, capital: true },
